@@ -1,340 +1,115 @@
 import { describe, it, expect } from 'vitest'
-import type { Turn } from '~/types/score'
+import type { Turn } from '~/core/game/types'
+import { threeDartAverage, firstNineAverage, countHighScores, analyzeCheckouts } from '~/core/game/stats'
 
 /**
- * Tests for statistics calculation logic.
- * These tests verify the core calculation functions used in useStatistics
- * without requiring the full Nuxt/IndexedDB environment.
+ * Tests for the pure statistics functions used by useStatistics.
  */
-
-// Helper to create turn objects
 const createTurn = (
   playerId: string,
   turnNumber: number,
   totalScore: number,
   dartsCount: number = 3,
-  isBust: boolean = false
+  isBust: boolean = false,
+  extra: Partial<Turn> = {},
 ): Turn => ({
-  id: `turn-${turnNumber}`,
+  id: `turn-${playerId}-${extra.setNumber ?? 1}-${extra.legNumber ?? 1}-${turnNumber}`,
   gameId: 'game-1',
   playerId,
   turnNumber,
   setNumber: 1,
   legNumber: 1,
   darts: Array(dartsCount).fill({ score: 20, multiplier: 1, totalValue: 20, segment: '20' }),
-  scoreBeforeTurn: 501 - (turnNumber - 1) * totalScore,
-  scoreAfterTurn: 501 - turnNumber * totalScore,
-  totalScore,
+  scoreBeforeTurn: 501,
+  scoreAfterTurn: 501 - totalScore,
+  totalScore: isBust ? 0 : totalScore,
   isBust,
   isCheckout: false,
-  timestamp: Date.now()
+  timestamp: Date.now(),
+  ...extra,
 })
 
-// Pure function implementations matching useStatistics.ts
-const calculateThreeDartAverage = (turns: Turn[], playerId: string): number => {
-  const playerTurns = turns.filter(t => t.playerId === playerId && !t.isBust)
-  if (playerTurns.length === 0) return 0
-
-  let totalScore = 0
-  let totalDarts = 0
-
-  for (const turn of playerTurns) {
-    totalScore += turn.totalScore
-    totalDarts += turn.darts.length
-  }
-
-  if (totalDarts === 0) return 0
-  return (totalScore / totalDarts) * 3
-}
-
-const calculateFirstNineAverage = (turns: Turn[], playerId: string): number => {
-  const playerTurns = turns
-    .filter(t => t.playerId === playerId)
-    .sort((a, b) => a.turnNumber - b.turnNumber)
-
-  const firstThreeTurns = playerTurns.slice(0, 3)
-  if (firstThreeTurns.length === 0) return 0
-
-  let totalScore = 0
-  let totalDarts = 0
-
-  for (const turn of firstThreeTurns) {
-    if (!turn.isBust) {
-      totalScore += turn.totalScore
-      totalDarts += turn.darts.length
-    }
-  }
-
-  if (totalDarts === 0) return 0
-  return (totalScore / totalDarts) * 3
-}
-
-describe('Statistics Calculations - Three Dart Average', () => {
-  it('should calculate 3-dart average correctly', () => {
-    const turns: Turn[] = [
-      createTurn('player-1', 1, 60, 3),
-      createTurn('player-1', 2, 100, 3),
-      createTurn('player-1', 3, 80, 3)
-    ]
-    // Total: 240 points, 9 darts
-    // 3-dart average = (240 / 9) * 3 = 80
-    expect(calculateThreeDartAverage(turns, 'player-1')).toBe(80)
+describe('threeDartAverage', () => {
+  it('calculates points per three darts', () => {
+    const turns = [createTurn('p1', 1, 60), createTurn('p1', 2, 100), createTurn('p1', 3, 140)]
+    expect(threeDartAverage(turns, 'p1')).toBe(100)
   })
 
-  it('should exclude bust turns', () => {
-    const turns: Turn[] = [
-      createTurn('player-1', 1, 60, 3),
-      createTurn('player-1', 2, 100, 3, true), // Bust
-      createTurn('player-1', 3, 60, 3)
-    ]
-    // Total: 120 points, 6 darts (bust excluded)
-    expect(calculateThreeDartAverage(turns, 'player-1')).toBe(60)
+  it('counts bust darts with zero points', () => {
+    const turns = [createTurn('p1', 1, 180), createTurn('p1', 2, 60, 1, true)]
+    expect(threeDartAverage(turns, 'p1')).toBe(135) // 180 / 4 * 3
   })
 
-  it('should only count turns for the specified player', () => {
-    const turns: Turn[] = [
-      createTurn('player-1', 1, 60, 3),
-      createTurn('player-2', 2, 180, 3),
-      createTurn('player-1', 3, 60, 3)
-    ]
-    expect(calculateThreeDartAverage(turns, 'player-1')).toBe(60)
+  it('only counts the specified player', () => {
+    const turns = [createTurn('p1', 1, 60), createTurn('p2', 1, 180)]
+    expect(threeDartAverage(turns, 'p1')).toBe(60)
   })
 
-  it('should return 0 for no turns', () => {
-    expect(calculateThreeDartAverage([], 'player-1')).toBe(0)
+  it('returns 0 for no turns', () => {
+    expect(threeDartAverage([], 'p1')).toBe(0)
+    expect(threeDartAverage([createTurn('p2', 1, 60)], 'p1')).toBe(0)
   })
 
-  it('should return 0 for player with no turns', () => {
-    const turns: Turn[] = [createTurn('player-2', 1, 60, 3)]
-    expect(calculateThreeDartAverage(turns, 'player-1')).toBe(0)
-  })
-
-  it('should handle perfect 180 average', () => {
-    const turns: Turn[] = [
-      createTurn('player-1', 1, 180, 3),
-      createTurn('player-1', 2, 180, 3),
-      createTurn('player-1', 3, 180, 3)
-    ]
-    expect(calculateThreeDartAverage(turns, 'player-1')).toBe(180)
-  })
-
-  it('should handle turns with fewer than 3 darts', () => {
-    const turns: Turn[] = [
-      createTurn('player-1', 1, 60, 3),
-      createTurn('player-1', 2, 40, 2)
-    ]
-    // Total: 100 points, 5 darts = (100/5)*3 = 60
-    expect(calculateThreeDartAverage(turns, 'player-1')).toBe(60)
+  it('handles turns with fewer than 3 darts', () => {
+    const turns = [createTurn('p1', 1, 100, 2)]
+    expect(threeDartAverage(turns, 'p1')).toBe(150)
   })
 })
 
-describe('Statistics Calculations - First Nine Average', () => {
-  it('should calculate first 9 darts average', () => {
-    const turns: Turn[] = [
-      createTurn('player-1', 1, 100, 3),
-      createTurn('player-1', 2, 100, 3),
-      createTurn('player-1', 3, 100, 3),
-      createTurn('player-1', 4, 60, 3) // Excluded
-    ]
-    expect(calculateFirstNineAverage(turns, 'player-1')).toBe(100)
+describe('firstNineAverage', () => {
+  it('uses the first three turns only', () => {
+    const turns = [createTurn('p1', 1, 100), createTurn('p1', 2, 100), createTurn('p1', 3, 100), createTurn('p1', 4, 20)]
+    expect(firstNineAverage(turns, 'p1')).toBe(100)
   })
 
-  it('should sort by turn number', () => {
-    const turns: Turn[] = [
-      createTurn('player-1', 3, 60, 3),
-      createTurn('player-1', 1, 100, 3),
-      createTurn('player-1', 2, 80, 3)
-    ]
-    // 100 + 80 + 60 = 240 / 9 * 3 = 80
-    expect(calculateFirstNineAverage(turns, 'player-1')).toBe(80)
-  })
-
-  it('should exclude bust turns', () => {
-    const turns: Turn[] = [
-      createTurn('player-1', 1, 100, 3),
-      createTurn('player-1', 2, 50, 3, true),
-      createTurn('player-1', 3, 100, 3)
-    ]
-    // 200 / 6 * 3 = 100
-    expect(calculateFirstNineAverage(turns, 'player-1')).toBe(100)
-  })
-
-  it('should handle less than 3 turns', () => {
-    const turns: Turn[] = [
-      createTurn('player-1', 1, 100, 3),
-      createTurn('player-1', 2, 80, 3)
-    ]
-    // 180 / 6 * 3 = 90
-    expect(calculateFirstNineAverage(turns, 'player-1')).toBe(90)
-  })
-
-  it('should return 0 for no turns', () => {
-    expect(calculateFirstNineAverage([], 'player-1')).toBe(0)
-  })
-
-  it('should only include specified player turns', () => {
-    const turns: Turn[] = [
-      createTurn('player-1', 1, 100, 3),
-      createTurn('player-2', 1, 180, 3),
-      createTurn('player-1', 2, 80, 3),
-      createTurn('player-2', 2, 140, 3),
-      createTurn('player-1', 3, 60, 3)
-    ]
-    // Player 1: 240 / 9 * 3 = 80
-    expect(calculateFirstNineAverage(turns, 'player-1')).toBe(80)
-  })
-})
-
-describe('Statistics Calculations - High Score Counting', () => {
-  const countHighScores = (turns: { totalScore: number, isBust: boolean }[]) => {
-    let oneEighties = 0
-    let oneFourtyPlus = 0
-    let oneHundredPlus = 0
-
-    for (const turn of turns.filter(t => !t.isBust)) {
-      if (turn.totalScore === 180) {
-        oneEighties++
-        oneFourtyPlus++
-        oneHundredPlus++
-      } else if (turn.totalScore >= 140) {
-        oneFourtyPlus++
-        oneHundredPlus++
-      } else if (turn.totalScore >= 100) {
-        oneHundredPlus++
-      }
-    }
-
-    return { oneEighties, oneFourtyPlus, oneHundredPlus }
-  }
-
-  it('should count 180s correctly', () => {
+  it('orders by set, leg and turn number', () => {
     const turns = [
-      { totalScore: 180, isBust: false },
-      { totalScore: 180, isBust: false },
-      { totalScore: 60, isBust: false }
+      createTurn('p1', 1, 20, 3, false, { legNumber: 2 }), // leg 2 appears first in the array
+      createTurn('p1', 3, 100),
+      createTurn('p1', 1, 100),
+      createTurn('p1', 2, 100),
     ]
-    expect(countHighScores(turns).oneEighties).toBe(2)
+    expect(firstNineAverage(turns, 'p1')).toBe(100)
   })
 
-  it('should count 140+ correctly', () => {
-    const turns = [
-      { totalScore: 180, isBust: false },
-      { totalScore: 140, isBust: false },
-      { totalScore: 160, isBust: false },
-      { totalScore: 100, isBust: false }
-    ]
-    expect(countHighScores(turns).oneFourtyPlus).toBe(3)
+  it('counts bust darts with zero points', () => {
+    const turns = [createTurn('p1', 1, 180), createTurn('p1', 2, 60, 3, true), createTurn('p1', 3, 90)]
+    expect(firstNineAverage(turns, 'p1')).toBe(90) // 270 / 9 * 3
   })
 
-  it('should count 100+ correctly', () => {
-    const turns = [
-      { totalScore: 180, isBust: false },
-      { totalScore: 140, isBust: false },
-      { totalScore: 100, isBust: false },
-      { totalScore: 99, isBust: false }
-    ]
-    expect(countHighScores(turns).oneHundredPlus).toBe(3)
-  })
-
-  it('should exclude bust turns', () => {
-    const turns = [
-      { totalScore: 180, isBust: true },
-      { totalScore: 100, isBust: false }
-    ]
-    const result = countHighScores(turns)
-    expect(result.oneEighties).toBe(0)
-    expect(result.oneHundredPlus).toBe(1)
+  it('handles fewer than three turns and no turns', () => {
+    expect(firstNineAverage([createTurn('p1', 1, 60)], 'p1')).toBe(60)
+    expect(firstNineAverage([], 'p1')).toBe(0)
   })
 })
 
-describe('Statistics Calculations - Checkout Range Analysis', () => {
-  const analyzeCheckoutRange = (scores: number[]) => {
-    const ranges = {
-      under50: 0,
-      range50to80: 0,
-      range81to100: 0,
-      range101to130: 0,
-      range131to170: 0
-    }
-
-    for (const score of scores) {
-      if (score < 50) ranges.under50++
-      else if (score <= 80) ranges.range50to80++
-      else if (score <= 100) ranges.range81to100++
-      else if (score <= 130) ranges.range101to130++
-      else ranges.range131to170++
-    }
-
-    return ranges
-  }
-
-  it('should categorize checkouts under 50', () => {
-    expect(analyzeCheckoutRange([32, 40, 16]).under50).toBe(3)
-  })
-
-  it('should categorize checkouts 50-80', () => {
-    expect(analyzeCheckoutRange([50, 64, 80]).range50to80).toBe(3)
-  })
-
-  it('should categorize checkouts 81-100', () => {
-    expect(analyzeCheckoutRange([81, 90, 100]).range81to100).toBe(3)
-  })
-
-  it('should categorize checkouts 101-130', () => {
-    expect(analyzeCheckoutRange([101, 120, 130]).range101to130).toBe(3)
-  })
-
-  it('should categorize checkouts 131-170', () => {
-    expect(analyzeCheckoutRange([131, 150, 170]).range131to170).toBe(3)
-  })
-
-  it('should handle mixed checkouts', () => {
-    const result = analyzeCheckoutRange([32, 64, 100, 120, 170])
-    expect(result.under50).toBe(1)
-    expect(result.range50to80).toBe(1)
-    expect(result.range81to100).toBe(1)
-    expect(result.range101to130).toBe(1)
-    expect(result.range131to170).toBe(1)
+describe('countHighScores', () => {
+  it('counts 180s, 140+ and 100+ cumulatively', () => {
+    const turns = [createTurn('p1', 1, 180), createTurn('p1', 2, 140), createTurn('p1', 3, 100), createTurn('p1', 4, 99), createTurn('p1', 5, 180, 3, true)]
+    expect(countHighScores(turns, 'p1')).toEqual({ oneEighties: 1, oneFourtyPlus: 2, oneHundredPlus: 3 })
   })
 })
 
-describe('Statistics Calculations - Win Rate', () => {
-  const calculateWinRate = (gamesWon: number, gamesPlayed: number): number => {
-    if (gamesPlayed === 0) return 0
-    return (gamesWon / gamesPlayed) * 100
-  }
+describe('analyzeCheckouts', () => {
+  const checkout = (turnNumber: number, score: number) => createTurn('p1', turnNumber, score, 3, false, { isCheckout: true })
 
-  it('should calculate win rate correctly', () => {
-    expect(calculateWinRate(5, 10)).toBe(50)
-    expect(calculateWinRate(3, 4)).toBe(75)
-    expect(calculateWinRate(10, 10)).toBe(100)
+  it('categorizes checkouts by range', () => {
+    const turns = [checkout(1, 40), checkout(2, 80), checkout(3, 100), checkout(4, 130), checkout(5, 170)]
+    const result = analyzeCheckouts(turns, 'p1')
+    expect(result.checkoutsByRange).toEqual({ under50: 1, range50to80: 1, range81to100: 1, range101to130: 1, range131to170: 1 })
+    expect(result.total).toBe(5)
+    expect(result.highest).toBe(170)
   })
 
-  it('should return 0 for no games played', () => {
-    expect(calculateWinRate(0, 0)).toBe(0)
+  it('averageCheckout is the mean of checkout totals', () => {
+    const turns = [checkout(1, 40), checkout(2, 100), createTurn('p1', 3, 180)]
+    expect(analyzeCheckouts(turns, 'p1').averageCheckout).toBe(70)
   })
 
-  it('should handle 0 wins', () => {
-    expect(calculateWinRate(0, 5)).toBe(0)
-  })
-})
-
-describe('Statistics Calculations - Checkout Percentage', () => {
-  const calculateCheckoutPercentage = (successful: number, attempts: number): number => {
-    if (attempts === 0) return 0
-    return (successful / attempts) * 100
-  }
-
-  it('should calculate checkout percentage correctly', () => {
-    expect(calculateCheckoutPercentage(5, 10)).toBe(50)
-    expect(calculateCheckoutPercentage(1, 4)).toBe(25)
-  })
-
-  it('should return 0 for no attempts', () => {
-    expect(calculateCheckoutPercentage(0, 0)).toBe(0)
-  })
-
-  it('should handle 100% checkout rate', () => {
-    expect(calculateCheckoutPercentage(5, 5)).toBe(100)
+  it('returns zeros without checkouts', () => {
+    const result = analyzeCheckouts([createTurn('p1', 1, 60)], 'p1')
+    expect(result.total).toBe(0)
+    expect(result.averageCheckout).toBe(0)
+    expect(result.highest).toBe(0)
   })
 })
