@@ -1,135 +1,91 @@
-import type { Dart } from '~/types/score'
-import type { GameSettings } from '~/types/game'
+import { ref, readonly } from 'vue'
+import type { Dart, GameSettings } from '~/core/game/types'
 import type { BotDifficulty } from '~/types/bot'
+import { useBotDartGenerator } from '~/composables/useBotDartGenerator'
+
+export interface BotTurnOptions {
+  remainingScore: number
+  difficulty: BotDifficulty
+  settings: GameSettings
+  hasStarted: boolean
+  /** Called after each dart lands (for live UI updates). */
+  onDartThrown?: (dart: Dart, index: number) => void
+  /** Called once with all darts; awaited before the turn counts as finished. */
+  onTurnComplete?: (darts: Dart[]) => void | Promise<void>
+  /** Random source, defaults to Math.random. */
+  rng?: () => number
+  /** Pause after each dart for visual feedback. */
+  dartDelayMs?: number
+}
 
 /**
  * Bot Player Composable
  *
- * Orchestrates bot turn execution with realistic timing and dart-by-dart animation.
- * Provides callbacks for each dart thrown to enable UI updates.
+ * Orchestrates a bot turn with realistic timing. A turn can be cancelled
+ * (page left, game abandoned); a cancelled turn never calls onTurnComplete.
  */
 export const useBotPlayer = () => {
-  const { generateBotTurn, getThinkingDelay } = useBotDartGenerator()
-
-  // State
   const isExecuting = ref(false)
   const currentDartIndex = ref(0)
   const thrownDarts = ref<Dart[]>([])
 
-  /**
-   * Wait for a specified duration
-   */
-  const delay = (ms: number): Promise<void> => {
-    return new Promise(resolve => setTimeout(resolve, ms))
+  // Incremented by cancel(); a running turn stops as soon as it sees a newer generation.
+  let generation = 0
+
+  const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
+
+  const reset = () => {
+    isExecuting.value = false
+    currentDartIndex.value = 0
+    thrownDarts.value = []
   }
 
-  /**
-   * Execute a bot turn with dart-by-dart animation
-   *
-   * @param remainingScore Current remaining score for the bot
-   * @param difficulty Bot difficulty level
-   * @param settings Game settings (doubleIn, doubleOut)
-   * @param hasStarted Whether bot has started scoring (for double-in)
-   * @param onDartThrown Callback fired after each dart is thrown
-   * @param onTurnComplete Callback fired when turn is complete
-   */
-  const executeBotTurn = async (
-    remainingScore: number,
-    difficulty: BotDifficulty,
-    settings: GameSettings,
-    hasStarted: boolean,
-    onDartThrown?: (dart: Dart, dartIndex: number) => void,
-    onTurnComplete?: (darts: Dart[]) => void
-  ): Promise<Dart[]> => {
-    if (isExecuting.value) {
-      console.warn('Bot turn already in progress')
-      return []
-    }
+  const executeBotTurn = async (opts: BotTurnOptions): Promise<Dart[]> => {
+    if (isExecuting.value) return []
+
+    const myGeneration = ++generation
+    const cancelled = () => myGeneration !== generation
+    const { generateBotTurn, getThinkingDelay } = useBotDartGenerator(opts.rng)
 
     isExecuting.value = true
     currentDartIndex.value = 0
     thrownDarts.value = []
 
     try {
-      // Generate all darts for this turn upfront
-      const allDarts = generateBotTurn(remainingScore, difficulty, settings, hasStarted)
+      const allDarts = generateBotTurn(opts.remainingScore, opts.difficulty, opts.settings, opts.hasStarted)
 
-      // Throw each dart with delay
       for (let i = 0; i < allDarts.length; i++) {
-        // Thinking delay before throw
-        const thinkingTime = getThinkingDelay(difficulty)
-        await delay(thinkingTime)
+        await delay(getThinkingDelay(opts.difficulty))
+        if (cancelled()) return []
 
         const dart = allDarts[i]
         thrownDarts.value.push(dart)
         currentDartIndex.value = i + 1
+        opts.onDartThrown?.(dart, i)
 
-        // Callback for UI update
-        if (onDartThrown) {
-          onDartThrown(dart, i)
-        }
-
-        // Small delay after throw for visual feedback
-        await delay(200)
+        await delay(opts.dartDelayMs ?? 200)
+        if (cancelled()) return []
       }
 
-      // Turn complete callback
-      if (onTurnComplete) {
-        onTurnComplete([...thrownDarts.value])
-      }
-
-      return [...thrownDarts.value]
+      const darts = [...thrownDarts.value]
+      await opts.onTurnComplete?.(darts)
+      return darts
     } finally {
-      isExecuting.value = false
-      currentDartIndex.value = 0
-      thrownDarts.value = []
+      if (!cancelled()) reset()
     }
   }
 
-  /**
-   * Cancel current bot turn execution
-   * Note: This doesn't actually stop the execution mid-turn,
-   * but resets the state for a fresh start
-   */
-  const cancelExecution = () => {
-    isExecuting.value = false
-    currentDartIndex.value = 0
-    thrownDarts.value = []
-  }
-
-  /**
-   * Check if a player is a bot based on their ID
-   */
-  const isBotPlayer = (playerId: string): boolean => {
-    return playerId.startsWith('bot-')
-  }
-
-  /**
-   * Extract bot difficulty from player ID
-   */
-  const getBotDifficultyFromPlayerId = (playerId: string): BotDifficulty | null => {
-    if (!isBotPlayer(playerId)) return null
-
-    const parts = playerId.split('-')
-    if (parts.length >= 2) {
-      const difficulty = parts[1] as BotDifficulty
-      if (['easy', 'medium', 'pro'].includes(difficulty)) {
-        return difficulty
-      }
-    }
-    return null
+  /** Abort the running turn (if any). Safe to call when idle. */
+  const cancel = () => {
+    generation++
+    reset()
   }
 
   return {
-    // State
     isExecuting: readonly(isExecuting),
     currentDartIndex: readonly(currentDartIndex),
     thrownDarts: readonly(thrownDarts),
-
-    // Methods
     executeBotTurn,
-    cancelExecution,
-    isBotPlayer,
-    getBotDifficultyFromPlayerId
+    cancel,
   }
 }

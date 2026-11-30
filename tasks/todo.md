@@ -9,7 +9,7 @@ Plan: `docs/superpowers/plans/2026-11-30-core-refactor-and-online-prep.md`
 - [x] Task 4: `core/game/display.ts`
 - [x] Task 5: IndexedDB-Härtung (atomares Archiv, Promise-Cache, versionchange)
 - [x] Task 6: Store als dünner Adapter
-- [ ] Task 7: Controlled `ScoreEntry`
+- [x] Task 7: Controlled `ScoreEntry`
 - [ ] Task 8: Game-Page, Bot-Abbruch, new.vue
 - [ ] Task 9: Statistik-Fixes mit echten Tests
 - [ ] Task 10: Cleanup, Doku, Smoke-Test, Final Review

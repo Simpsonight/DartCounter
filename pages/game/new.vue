@@ -284,7 +284,7 @@ import type { GameMode } from '~/types/game'
 import type { Player, PlayerFormData } from '~/types/player'
 import type { BotDifficulty } from '~/types/bot'
 import { MIN_PLAYERS, MAX_PLAYERS, GAME_MODES } from '~/utils/constants'
-import { BOT_CONFIGS, BOT_DIFFICULTY_LABELS, generateBotId } from '~/types/bot'
+import { BOT_CONFIGS, BOT_DIFFICULTY_LABELS, generateBotId, isBotPlayerId } from '~/types/bot'
 
 useHead({
   title: 'New Game'
@@ -292,6 +292,7 @@ useHead({
 
 const playersStore = usePlayersStore()
 const settingsStore = useSettingsStore()
+const toast = useToast()
 const { players } = storeToRefs(playersStore)
 
 // Game setup state - initialize with defaults, will be updated from settings
@@ -343,12 +344,12 @@ const availablePlayers = computed(() => {
 
 // Check if a bot is already in the game
 const hasBotPlayer = computed(() => {
-  return selectedPlayers.value.some(p => p.id.startsWith('bot-'))
+  return selectedPlayers.value.some(p => isBotPlayerId(p.id))
 })
 
 // Get the current bot player (if any)
 const currentBotPlayer = computed(() => {
-  return selectedPlayers.value.find(p => p.id.startsWith('bot-'))
+  return selectedPlayers.value.find(p => isBotPlayerId(p.id))
 })
 
 // Can start game validation
@@ -418,7 +419,7 @@ const changeBotDifficulty = (difficulty: BotDifficulty) => {
   // Update existing bot player if present
   if (currentBotPlayer.value) {
     const config = BOT_CONFIGS[difficulty]
-    const botIndex = selectedPlayers.value.findIndex(p => p.id.startsWith('bot-'))
+    const botIndex = selectedPlayers.value.findIndex(p => isBotPlayerId(p.id))
     if (botIndex !== -1) {
       selectedPlayers.value[botIndex] = {
         ...selectedPlayers.value[botIndex],
@@ -437,7 +438,7 @@ const handleCreatePlayer = async (data: PlayerFormData) => {
     addPlayer(newPlayer)
     showCreatePlayer.value = false
   } catch (error) {
-    console.error('Failed to create player:', error)
+    toast.error(error instanceof Error ? error.message : 'Unknown error', 'Failed to create player')
   }
 }
 
@@ -449,11 +450,6 @@ const startGame = async () => {
 
   try {
     const gameStore = useGameStore()
-    console.log('Creating game with:', {
-      mode: selectedMode.value,
-      playerCount: selectedPlayers.value.length,
-      settings
-    })
 
     const game = await gameStore.createGame(
       selectedMode.value,
@@ -461,13 +457,10 @@ const startGame = async () => {
       settings
     )
 
-    console.log('Game created successfully:', game.id)
     // Navigate to the game
     navigateTo(`/game/${game.id}`)
   } catch (error) {
-    console.error('Failed to create game - Full error:', error)
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error'
-    alert(`Failed to create game: ${errorMessage}\n\nCheck browser console for details.`)
+    toast.error(error instanceof Error ? error.message : 'Unknown error', 'Failed to create game')
   }
 }
 </script>

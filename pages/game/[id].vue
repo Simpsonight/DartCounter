@@ -36,7 +36,7 @@
               :ref="el => setPlayerCardRef(el, index)"
               :player="player"
               :is-active="index === currentGame.currentPlayerIndex"
-              :current-darts="getDartsForPlayer(player.playerId)"
+              :current-darts="dartsFor(player.playerId)"
               :game-settings="currentGame.settings"
             />
           </div>
@@ -94,7 +94,7 @@
         <GameCheckoutSuggestions
           v-if="currentPlayer && showCheckoutHints"
           :remaining-score="provisionalScore"
-          :darts-thrown="currentDarts.length"
+          :darts-thrown="pendingDarts.length"
         />
 
         <!-- Score Entry with Numpad (only for human players) -->
@@ -114,13 +114,13 @@
           <!-- Human Player Score Entry -->
           <GameScoreEntry
             v-else-if="currentPlayer"
-            ref="scoreEntryRef"
+            :darts="pendingDarts"
             :remaining-score="currentPlayer.remainingScore"
             :game-settings="currentGame.settings"
             :has-started="currentPlayer.hasStarted"
-            :can-delete="canDelete"
-            @dart-thrown="handleDartThrown"
-            @turn-complete="handleTurnComplete"
+            :can-delete="canUndo"
+            @dart="handleDart"
+            @submit="handleSubmit"
             @delete="handleDeleteLast"
           />
         </div>
@@ -171,400 +171,232 @@
 </template>
 
 <script setup lang="ts">
-import type { Dart } from '~/types/score'
+import type { ComponentPublicInstance } from 'vue'
 import type { NavigationGuardNext, RouteLocationNormalized } from 'vue-router'
+import type { Dart, TurnOutcome } from '~/core/game/types'
+import { provisionalScore as calcProvisionalScore, setsWonByOthers } from '~/core/game/display'
 
 const route = useRoute()
 const gameId = route.params.id as string
 
 const gameStore = useGameStore()
 const settingsStore = useSettingsStore()
-const { currentGame, loading, currentPlayer, isGameActive, isCurrentPlayerBot, winner } = storeToRefs(gameStore)
+const {
+  currentGame,
+  pendingDarts,
+  loading,
+  currentPlayer,
+  isGameActive,
+  isCurrentPlayerBot,
+  winner,
+  canUndo,
+  lastTurnsInCurrentLeg,
+} = storeToRefs(gameStore)
 const { showCheckoutHints } = storeToRefs(settingsStore)
-
-// Bot player handling
-const { executeBotTurn, isExecuting: isBotExecuting } = useBotPlayer()
+const { executeBotTurn, isExecuting: isBotExecuting, cancel: cancelBot } = useBotPlayer()
+const toast = useToast()
+const sound = useSound()
 
 useHead({
-  title: () => currentGame.value ? `${currentGame.value.mode} Game` : 'Game'
+  title: () => currentGame.value ? `${currentGame.value.mode} Game` : 'Game',
 })
 
 const showExitConfirm = ref(false)
-const currentDarts = ref<Dart[]>([])
-const dartHistory = ref<Array<{ dart: Dart, playerId: string, playerIndex: number, isSubmitted: boolean }>>([])
-const scoreEntryRef = ref<{ currentDarts: Dart[] } | null>(null)
-const lastDartsPerPlayer = ref<Map<string, Dart[]>>(new Map())
 
 // Refs for auto-scrolling to active player
 const scrollContainerRef = ref<HTMLElement | null>(null)
 const playerCardRefs = ref<Map<number, HTMLElement>>(new Map())
 
-// Store player card refs
-const setPlayerCardRef = (el: any, index: number) => {
-  if (el?.$el) {
-    playerCardRefs.value.set(index, el.$el)
-  } else if (el) {
-    playerCardRefs.value.set(index, el)
-  }
+const setPlayerCardRef = (el: Element | ComponentPublicInstance | null, index: number) => {
+  if (!el) return
+  const node = '$el' in el ? (el.$el as HTMLElement) : (el as HTMLElement)
+  playerCardRefs.value.set(index, node)
 }
 
-// Scroll to active player when player changes
 const scrollToActivePlayer = () => {
   if (!currentGame.value || !scrollContainerRef.value) return
-
-  const activeIndex = currentGame.value.currentPlayerIndex
-  const activeCard = playerCardRefs.value.get(activeIndex)
-
-  if (activeCard) {
-    // Scroll the active card into view with smooth animation
-    // Use 'start' to ensure the card is at the top of the scrollable area
-    // This prevents it from being hidden behind the fixed bottom numpad
-    activeCard.scrollIntoView({
-      behavior: 'smooth',
-      block: 'start'
-    })
-  }
+  const activeCard = playerCardRefs.value.get(currentGame.value.currentPlayerIndex)
+  // 'start' keeps the card above the fixed bottom numpad
+  activeCard?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-// Watch for player changes and scroll to active player
 watch(() => currentGame.value?.currentPlayerIndex, (newIndex, oldIndex) => {
   if (newIndex !== oldIndex && newIndex !== undefined) {
-    // Small delay to ensure DOM is updated
-    nextTick(() => {
-      scrollToActivePlayer()
-    })
+    nextTick(scrollToActivePlayer)
   }
 })
 
-// Show sets/legs display if playing more than 1 set or 1 leg
+// Derived display values
 const showSetsLegs = computed(() => {
-  if (!currentGame.value) return false
-  const sets = currentGame.value.settings.sets || 1
-  const legs = currentGame.value.settings.legs || 1
-  return sets > 1 || legs > 1
+  const settings = currentGame.value?.settings
+  return !!settings && (settings.sets > 1 || settings.legs > 1)
 })
 
-// Computed properties for game stats
 const totalRounds = computed(() => {
-  if (!currentGame.value) return 0
-  // Round increments when player 1 is active again (after all players have played)
-  // Round 1: Player 1 is active (turnCount=0)
-  // Round 2: Player 1 is active again (turnCount=1)
-  const firstPlayer = currentGame.value.players[0]
-  const isFirstPlayerActive = currentGame.value.currentPlayerIndex === 0
-
-  // If player 1 is active, show their turnCount + 1 (current round)
-  // If player 1 is not active, show their turnCount (they haven't started the next round yet)
-  return isFirstPlayerActive ? firstPlayer.turnCount + 1 : firstPlayer.turnCount
+  const game = currentGame.value
+  if (!game) return 0
+  const turnsInLeg = game.turns.filter(t => t.setNumber === game.currentSet && t.legNumber === game.currentLeg).length
+  return Math.floor(turnsInLeg / game.players.length) + 1
 })
 
-const totalDarts = computed(() => {
-  if (!currentGame.value) return 0
-  return currentGame.value.players.reduce((sum, p) => sum + p.dartCount, 0)
-})
+const totalDarts = computed(() => currentGame.value?.players.reduce((sum, p) => sum + p.dartCount, 0) ?? 0)
 
-const canDelete = computed(() => {
-  return currentDarts.value.length > 0 || dartHistory.value.length > 0
-})
-
-// Helper to get sets won by other players
-const getSetsWonByOthers = (playerId: string): number => {
-  if (!currentGame.value) return 0
-  return Math.max(
-    ...Object.entries(currentGame.value.setsWon)
-      .filter(([id]) => id !== playerId)
-      .map(([_, count]) => count)
-  )
+/** Darts to show on a player card: the pending darts for the active player, otherwise their last turn in this leg. */
+const dartsFor = (playerId: string): Dart[] => {
+  if (currentPlayer.value?.playerId === playerId && pendingDarts.value.length > 0) {
+    return pendingDarts.value
+  }
+  return lastTurnsInCurrentLeg.value.get(playerId)?.darts ?? []
 }
-
-// Calculate provisional score using shared composable
-const { calculateProvisionalScore } = useDisplayScore()
 
 const provisionalScore = computed(() => {
   if (!currentPlayer.value || !currentGame.value) return 0
-
-  return calculateProvisionalScore(
+  return calcProvisionalScore(
     currentPlayer.value.remainingScore,
-    currentDarts.value,
+    pendingDarts.value,
     currentGame.value.settings,
-    currentPlayer.value.hasStarted
+    currentPlayer.value.hasStarted,
   )
 })
 
-// Load game on mount
-onMounted(async () => {
-  await gameStore.loadGame(gameId)
-
-  // If game not found, redirect to home after a short delay
-  if (!currentGame.value) {
-    setTimeout(() => {
-      navigateTo('/')
-    }, 2000)
-    return
-  }
-
-  // Check if current player is a bot and execute their turn
-  if (isCurrentPlayerBot.value && isGameActive.value) {
-    await executeBotTurnIfNeeded()
-  }
-})
-
-// Watch for player changes to trigger bot turns
-watch([() => currentGame.value?.currentPlayerIndex, isGameActive], async ([newIndex, gameActive], [oldIndex]) => {
-  if (newIndex !== oldIndex && gameActive && isCurrentPlayerBot.value) {
-    // Small delay before bot starts their turn
-    await new Promise(resolve => setTimeout(resolve, 500))
-    await executeBotTurnIfNeeded()
-  }
-})
-
-// Execute bot turn if current player is a bot
-const executeBotTurnIfNeeded = async () => {
-  if (!currentGame.value || !currentPlayer.value || !isCurrentPlayerBot.value || !isGameActive.value) {
-    return
-  }
-
-  const botPlayer = currentPlayer.value
-  if (!botPlayer.botDifficulty) return
-
-  // Execute bot turn with callbacks for dart-by-dart animation
-  await executeBotTurn(
-    botPlayer.remainingScore,
-    botPlayer.botDifficulty,
-    currentGame.value.settings,
-    botPlayer.hasStarted,
-    // onDartThrown callback - update UI as each dart is thrown
-    (dart: Dart, _dartIndex: number) => {
-      currentDarts.value.push(dart)
-
-      // Add to dart history
-      if (currentGame.value) {
-        dartHistory.value.push({
-          dart,
-          playerId: botPlayer.playerId,
-          playerIndex: currentGame.value.currentPlayerIndex,
-          isSubmitted: false
-        })
-      }
-    },
-    // onTurnComplete callback - submit the turn
-    async (darts: Dart[]) => {
-      await handleTurnComplete(darts)
-    }
-  )
+// Turn handling
+const handleDart = (dart: Dart) => {
+  gameStore.addDart(dart)
 }
 
-// Helper to get darts for a specific player
-const getDartsForPlayer = (playerId: string): Dart[] => {
-  if (!currentGame.value) return []
-
-  // If this is the active player, show current darts first
-  if (currentGame.value.players[currentGame.value.currentPlayerIndex]?.playerId === playerId) {
-    // If we have current darts being entered, show those
-    if (currentDarts.value.length > 0) {
-      return currentDarts.value
-    }
-    // Otherwise show the last darts from their last turn
-    return lastDartsPerPlayer.value.get(playerId) || []
-  }
-
-  // For inactive players, show the last darts for this player
-  return lastDartsPerPlayer.value.get(playerId) || []
-}
-
-// Handle dart thrown (for live update)
-const handleDartThrown = (dart: Dart) => {
-  if (!currentGame.value) return
-
-  currentDarts.value.push(dart)
-
-  // Add to history (keep max 9 entries)
-  dartHistory.value.push({
-    dart,
-    playerId: currentGame.value.players[currentGame.value.currentPlayerIndex].playerId,
-    playerIndex: currentGame.value.currentPlayerIndex,
-    isSubmitted: false
-  })
-
-  if (dartHistory.value.length > 9) {
-    dartHistory.value.shift()
-  }
-}
-
-// Handle turn completion
-const toast = useToast()
-const sound = useSound()
-
-const handleTurnComplete = async (darts: Dart[]) => {
+const handleSubmit = async () => {
   try {
-    if (!currentGame.value) return
-
-    const currentPlayerId = currentGame.value.players[currentGame.value.currentPlayerIndex].playerId
-    const currentPlayerName = currentGame.value.players[currentGame.value.currentPlayerIndex].playerName
-
-    // Calculate turn total for sound effects
-    const turnTotal = darts.reduce((sum, dart) => sum + dart.totalValue, 0)
-
-    // Save the darts for this player before recording the turn
-    lastDartsPerPlayer.value.set(currentPlayerId, [...darts])
-
-    await gameStore.recordTurn(darts)
-
-    // Check if it was a bust (the turn would be in the game turns now)
-    const lastTurn = currentGame.value.turns[currentGame.value.turns.length - 1]
-    if (lastTurn && lastTurn.isBust) {
-      // Play bust sound
-      sound.playBust()
-      toast.warning(
-        `${currentPlayerName}'s turn was void. Score remains at ${lastTurn.scoreBeforeTurn}.`,
-        'BUST!'
-      )
-    } else if (lastTurn && lastTurn.isCheckout) {
-      // Player won a leg!
-      const legsWon = currentGame.value.legsWon[currentPlayerId] || 0
-      const legsNeeded = Math.ceil((currentGame.value.settings.legs || 1) / 2)
-
-      if (legsWon >= legsNeeded) {
-        // Player won a set!
-        const setsWon = currentGame.value.setsWon[currentPlayerId] || 0
-        const setsNeeded = Math.ceil((currentGame.value.settings.sets || 1) / 2)
-
-        if (setsWon >= setsNeeded) {
-          // Player won the match! Play victory fanfare
-          sound.playWinMatch()
-          toast.success(
-            `${currentPlayerName} wins the match ${setsWon}-${getSetsWonByOthers(currentPlayerId)}!`,
-            '🏆 MATCH WON!'
-          )
-        } else {
-          // Player won the set, but not the match
-          sound.playCheckout()
-          toast.success(
-            `${currentPlayerName} wins Set ${currentGame.value.currentSet - 1}! Score: ${setsWon}-${getSetsWonByOthers(currentPlayerId)}`,
-            '🎯 SET WON!'
-          )
-        }
-      } else {
-        // Player won the leg only - play checkout sound
-        sound.playCheckout()
-        const totalLegs = currentGame.value.settings.legs || 1
-        if (totalLegs > 1) {
-          toast.success(
-            `${currentPlayerName} wins Leg ${currentGame.value.currentLeg - 1} with a checkout of ${lastTurn.totalScore}!`,
-            '✓ LEG WON!'
-          )
-        } else {
-          // Single leg game - just show checkout
-          toast.success(
-            `${currentPlayerName} wins with a checkout of ${lastTurn.totalScore}!`,
-            'CHECKOUT!'
-          )
-        }
-      }
-    } else if (lastTurn && !lastTurn.isBust) {
-      // Normal turn completed - check for high scores
-      if (turnTotal === 180) {
-        // Maximum score! Play epic 180 sound
-        sound.play180()
-        toast.success(`${currentPlayerName} scores ONE HUNDRED AND EIGHTY!`, '🎯 180!')
-      } else if (turnTotal >= 140) {
-        // High score 140+
-        sound.playHighScore()
-      } else if (turnTotal >= 100) {
-        // Good score 100+
-        sound.playConfirm()
-      }
-    }
-
-    // Mark all current darts as submitted in history
-    for (const dart of darts) {
-      const historyEntry = dartHistory.value.find(h => h.dart === dart && !h.isSubmitted)
-      if (historyEntry) {
-        historyEntry.isSubmitted = true
-      }
-    }
-
-    // Clear current darts after successful turn (but keep history for undo)
-    currentDarts.value = []
-
-    // Clear all dart slots when a new round starts (when player 1 becomes active again)
-    if (currentGame.value && currentGame.value.currentPlayerIndex === 0) {
-      lastDartsPerPlayer.value.clear()
-    }
+    const outcome = await gameStore.submitTurn()
+    if (outcome) announceOutcome(outcome)
   } catch (error) {
-    console.error('Failed to submit score:', error)
-    toast.error(
-      error instanceof Error ? error.message : 'Failed to submit score',
-      'Error'
-    )
+    toast.error(error instanceof Error ? error.message : 'Failed to submit score', 'Error')
   }
 }
 
-// Handle delete last dart (across turns)
 const handleDeleteLast = async () => {
-  if (dartHistory.value.length === 0) return
-
-  const lastEntry = dartHistory.value.pop()
-  if (!lastEntry || !currentGame.value) return
-
-  if (!lastEntry.isSubmitted) {
-    // Dart is in current turn - remove from both local and ScoreEntry's currentDarts
-    const dartIndex = currentDarts.value.indexOf(lastEntry.dart)
-    if (dartIndex !== -1) {
-      currentDarts.value.splice(dartIndex, 1)
-    }
-
-    // Also remove from ScoreEntry's internal currentDarts
-    if (scoreEntryRef.value?.currentDarts) {
-      const entryDartIndex = scoreEntryRef.value.currentDarts.indexOf(lastEntry.dart)
-      if (entryDartIndex !== -1) {
-        scoreEntryRef.value.currentDarts.splice(entryDartIndex, 1)
-      }
-    }
-  } else {
-    // Dart was already submitted - need to undo from game store
-    await gameStore.undoLastDart(lastEntry.dart, lastEntry.playerId)
-
-    // After undo, the game store has switched back to the player who threw the dart
-    // Update the lastDartsPerPlayer map and currentDarts to reflect the current state
-    if (currentGame.value) {
-      // Get the now-active player's ID (the one we just switched back to)
-      const nowActivePlayerId = currentGame.value.players[currentGame.value.currentPlayerIndex].playerId
-
-      // Find their last turn to show their darts
-      const lastTurn = currentGame.value.turns
-        .filter(t => t.playerId === nowActivePlayerId)
-        .pop()
-
-      if (lastTurn && lastTurn.darts.length > 0) {
-        // Set both lastDartsPerPlayer and currentDarts with the remaining darts
-        const remainingDarts = [...lastTurn.darts]
-        lastDartsPerPlayer.value.set(nowActivePlayerId, remainingDarts)
-        currentDarts.value = [...remainingDarts]
-
-        // Also update ScoreEntry's internal currentDarts
-        if (scoreEntryRef.value?.currentDarts) {
-          scoreEntryRef.value.currentDarts = [...remainingDarts]
-        }
-      } else {
-        // No darts left for this player, clear everything
-        lastDartsPerPlayer.value.set(nowActivePlayerId, [])
-        currentDarts.value = []
-        if (scoreEntryRef.value?.currentDarts) {
-          scoreEntryRef.value.currentDarts = []
-        }
-      }
-    }
+  try {
+    await gameStore.undoLastDart()
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : 'Failed to undo', 'Error')
   }
 }
 
-// Handle abandon game
+const announceOutcome = (outcome: TurnOutcome) => {
+  const game = currentGame.value
+  if (!game) return
+  const pid = outcome.turn.playerId
+  const name = game.players.find(p => p.playerId === pid)?.playerName ?? 'Player'
+
+  if (outcome.isBust) {
+    sound.playBust()
+    toast.warning(`${name}'s turn was void. Score remains at ${outcome.turn.scoreBeforeTurn}.`, 'BUST!')
+    return
+  }
+
+  if (outcome.matchWon) {
+    sound.playWinMatch()
+    toast.success(`${name} wins the match ${game.setsWon[pid] ?? 0}-${setsWonByOthers(game.setsWon, pid)}!`, '🏆 MATCH WON!')
+    return
+  }
+
+  if (outcome.setWon) {
+    sound.playCheckout()
+    toast.success(
+      `${name} wins Set ${outcome.setNumber}! Score: ${outcome.setScore?.winner ?? 0}-${setsWonByOthers(game.setsWon, pid)}`,
+      '🎯 SET WON!',
+    )
+    return
+  }
+
+  if (outcome.legWon) {
+    sound.playCheckout()
+    if (game.settings.legs > 1) {
+      toast.success(`${name} wins Leg ${outcome.legNumber} with a checkout of ${outcome.turn.totalScore}!`, '✓ LEG WON!')
+    } else {
+      toast.success(`${name} wins with a checkout of ${outcome.turn.totalScore}!`, 'CHECKOUT!')
+    }
+    return
+  }
+
+  const total = outcome.turn.totalScore
+  if (total === 180) {
+    sound.play180()
+    toast.success(`${name} scores ONE HUNDRED AND EIGHTY!`, '🎯 180!')
+  } else if (total >= 140) {
+    sound.playHighScore()
+  } else if (total >= 100) {
+    sound.playConfirm()
+  }
+}
+
+// Bot turns
+let botStartTimer: ReturnType<typeof setTimeout> | null = null
+
+const clearBotStartTimer = () => {
+  if (botStartTimer) {
+    clearTimeout(botStartTimer)
+    botStartTimer = null
+  }
+}
+
+const runBotTurn = async () => {
+  const game = currentGame.value
+  const bot = currentPlayer.value
+  if (!game || !bot || !isGameActive.value || !bot.isBot || !bot.botDifficulty || isBotExecuting.value) return
+
+  await executeBotTurn({
+    remainingScore: bot.remainingScore,
+    difficulty: bot.botDifficulty,
+    settings: game.settings,
+    hasStarted: bot.hasStarted,
+    onDartThrown: dart => gameStore.addDart(dart),
+    onTurnComplete: () => handleSubmit(),
+  })
+}
+
+/** Start the bot after a short pause so the player switch is visible. */
+const scheduleBotTurn = () => {
+  if (!isGameActive.value || !isCurrentPlayerBot.value || isBotExecuting.value || botStartTimer) return
+  botStartTimer = setTimeout(() => {
+    botStartTimer = null
+    void runBotTurn()
+  }, 500)
+}
+
+watch([() => currentGame.value?.currentPlayerIndex, () => currentGame.value?.turns.length, isGameActive], scheduleBotTurn)
+
+// Lifecycle
+let notFoundTimer: ReturnType<typeof setTimeout> | null = null
+
+const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (isGameActive.value) event.preventDefault()
+}
+
+onMounted(async () => {
+  window.addEventListener('beforeunload', handleBeforeUnload)
+  await gameStore.loadGame(gameId)
+  if (!currentGame.value) {
+    notFoundTimer = setTimeout(() => navigateTo('/'), 2000)
+    return
+  }
+  scheduleBotTurn()
+})
+
+onBeforeUnmount(() => {
+  clearBotStartTimer()
+  cancelBot()
+  if (notFoundTimer) clearTimeout(notFoundTimer)
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+})
+
 const handleAbandonGame = async () => {
+  clearBotStartTimer()
+  cancelBot()
   await gameStore.abandonGame()
   navigateTo('/')
 }
 
-// Prevent accidental navigation - Vue Router guard
+// Prevent accidental navigation
 onBeforeRouteLeave((_to: RouteLocationNormalized, _from: RouteLocationNormalized, next: NavigationGuardNext) => {
   if (isGameActive.value && !showExitConfirm.value) {
     showExitConfirm.value = true
@@ -572,21 +404,5 @@ onBeforeRouteLeave((_to: RouteLocationNormalized, _from: RouteLocationNormalized
   } else {
     next()
   }
-})
-
-// Prevent accidental tab close/refresh - Browser beforeunload event
-const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-  if (isGameActive.value) {
-    // Modern browsers ignore custom messages, but this triggers the dialog
-    event.preventDefault()
-  }
-}
-
-onMounted(() => {
-  window.addEventListener('beforeunload', handleBeforeUnload)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('beforeunload', handleBeforeUnload)
 })
 </script>

@@ -1,18 +1,19 @@
-import type { Dart } from '~/types/score'
-import type { GameSettings } from '~/types/game'
+import type { Dart, GameSettings } from '~/core/game/types'
 import type { BotConfig, BotDifficulty } from '~/types/bot'
 import { BOT_CONFIGS } from '~/types/bot'
 import { DARTBOARD_ADJACENCY } from '~/utils/constants'
 import { hasCheckout, getCheckouts } from '~/utils/checkout-table'
+import { calculateDartValue, getDartSegment, isBust } from '~/core/game/validation'
 
 /**
- * Bot Dart Generator Composable
+ * Bot Dart Generator
  *
  * Generates realistic dart throws for bot players based on difficulty settings.
  * Uses skill-based hit rates and dartboard adjacency for miss simulation.
+ *
+ * @param rng Random source in [0, 1). Inject a fixed function for deterministic tests.
  */
-export const useBotDartGenerator = () => {
-  const { calculateDartValue, getDartSegment, isBust } = useScoreValidation()
+export const useBotDartGenerator = (rng: () => number = Math.random) => {
 
   /**
    * Target definition for bot dart throws
@@ -71,11 +72,11 @@ export const useBotDartGenerator = () => {
    * Generate a realistic miss based on target and config
    */
   const generateMiss = (target: DartTarget, config: BotConfig): Dart => {
-    const missType = Math.random()
+    const missType = rng()
 
     // Bull miss - goes to random single in the outer ring
     if (target.score === 25) {
-      const randomSegment = Math.floor(Math.random() * 20) + 1
+      const randomSegment = Math.floor(rng() * 20) + 1
       return createDart(randomSegment, 1)
     }
 
@@ -87,14 +88,14 @@ export const useBotDartGenerator = () => {
       }
       // 35% random low segment (1-10)
       if (missType < 0.60) {
-        const lowSegment = Math.floor(Math.random() * 10) + 1
+        const lowSegment = Math.floor(rng() * 10) + 1
         return createDart(lowSegment, 1)
       }
       // 25% adjacent segment
       if (missType < 0.85) {
         const adjacency = DARTBOARD_ADJACENCY[target.score]
         if (adjacency) {
-          const adjacentScore = adjacency[Math.floor(Math.random() * 2)]
+          const adjacentScore = adjacency[Math.floor(rng() * 2)]
           return createDart(adjacentScore, 1)
         }
       }
@@ -116,7 +117,7 @@ export const useBotDartGenerator = () => {
       if (missType < 0.90) {
         const adjacency = DARTBOARD_ADJACENCY[target.score]
         if (adjacency) {
-          const adjacentScore = adjacency[Math.floor(Math.random() * 2)]
+          const adjacentScore = adjacency[Math.floor(rng() * 2)]
           return createDart(adjacentScore, 1)
         }
       }
@@ -133,7 +134,7 @@ export const useBotDartGenerator = () => {
     // 30% adjacent segment
     const adjacency = DARTBOARD_ADJACENCY[target.score]
     if (adjacency) {
-      const adjacentScore = adjacency[Math.floor(Math.random() * 2)]
+      const adjacentScore = adjacency[Math.floor(rng() * 2)]
       return createDart(adjacentScore, 1)
     }
 
@@ -162,7 +163,7 @@ export const useBotDartGenerator = () => {
   const simulateThrow = (target: DartTarget, config: BotConfig): Dart => {
     const hitRate = getHitRate(target, config)
 
-    if (Math.random() < hitRate) {
+    if (rng() < hitRate) {
       // Hit!
       return createDart(target.score, target.multiplier)
     } else {
@@ -210,12 +211,12 @@ export const useBotDartGenerator = () => {
       // Easy bot aims for single 20 or random high singles - doesn't know better
       if (config.difficulty === 'easy') {
         const easyTargets = [20, 19, 18, 17, 16]
-        const randomTarget = easyTargets[Math.floor(Math.random() * easyTargets.length)]
+        const randomTarget = easyTargets[Math.floor(rng() * easyTargets.length)]
         return { score: randomTarget, multiplier: 1 }
       }
 
       // Medium/Pro: High scoring with trebles
-      if (Math.random() < 0.85 || config.difficulty === 'pro') {
+      if (rng() < 0.85 || config.difficulty === 'pro') {
         return { score: 20, multiplier: 3 }
       } else {
         return { score: 19, multiplier: 3 }
@@ -334,7 +335,7 @@ export const useBotDartGenerator = () => {
   const getThinkingDelay = (difficulty: BotDifficulty): number => {
     const config = BOT_CONFIGS[difficulty]
     const [min, max] = config.thinkingDelayMs
-    return Math.floor(Math.random() * (max - min + 1)) + min
+    return Math.floor(rng() * (max - min + 1)) + min
   }
 
   return {

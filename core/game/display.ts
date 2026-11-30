@@ -35,3 +35,12 @@ export const isTurnComplete = (remaining: number, darts: Dart[], settings: GameS
   const result = validateScoreEntry(darts, remaining, settings, hasStarted)
   return result.isValid && (result.isBust || result.isCheckout)
 }
+
+/** Best sets-won count among all players except `playerId`; 0 in a solo game. */
+export const setsWonByOthers = (setsWon: Record<string, number>, playerId: string): number =>
+  Math.max(
+    0,
+    ...Object.entries(setsWon)
+      .filter(([id]) => id !== playerId)
+      .map(([, count]) => count),
+  )
