@@ -82,9 +82,11 @@ const handleScoreSelect = (score: number) => {
     segment: getDartSegment(score, currentMultiplier.value),
   }
   currentMultiplier.value = 1
+  // Compute before emitting: the parent may push the dart into `darts` synchronously
+  const dartsAfter = [...props.darts, dart]
   emit('dart', dart)
 
-  if (isTurnComplete(props.remainingScore, [...props.darts, dart], props.gameSettings, props.hasStarted)) {
+  if (isTurnComplete(props.remainingScore, dartsAfter, props.gameSettings, props.hasStarted)) {
     clearSubmitTimer()
     submitTimer = setTimeout(() => {
       submitTimer = null

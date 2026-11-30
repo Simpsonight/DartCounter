@@ -12,7 +12,7 @@ Plan: `docs/superpowers/plans/2026-11-30-core-refactor-and-online-prep.md`
 - [x] Task 7: Controlled `ScoreEntry`
 - [x] Task 8: Game-Page, Bot-Abbruch, new.vue
 - [x] Task 9: Statistik-Fixes mit echten Tests
-- [x] Task 10: Cleanup, Doku (Smoke-Test im Browser: offen, siehe Review)
+- [x] Task 10: Cleanup, Doku, Smoke-Test im Browser (8/8 grün, `npm run smoke`)
 
 ## Review
 
@@ -22,7 +22,7 @@ Stand 2026-11-30, Branch `feat/core-refactor`.
 
 **Was sich geändert hat:** siehe Spec/Plan. Alle 15 Bugs aus der Spec-Liste sind durch Tests im Kern oder im Store abgedeckt, außer den rein manuell prüfbaren (Bot-Abbruch im Browser, Reload).
 
-**Manueller Smoke-Test (noch offen, kein Browser-Tool in dieser Session):**
+**Smoke-Test im Browser (automatisiert mit `scripts/smoke.mjs`, headless Chrome, 2026-11-30: 8/8 bestanden, keine Konsolenfehler):**
 1. 2 Spieler, 501, Best of 3 Legs: Checkout → "LEG WON"-Toast, Spieler 2 beginnt Leg 2.
 2. Direkt danach Delete: beide Scores zurück, Leg-Zähler wieder 1.
 3. Leg 2 vom anderen Spieler gewinnen → Leg 3 beginnt mit Spieler 1.
@@ -31,5 +31,7 @@ Stand 2026-11-30, Branch `feat/core-refactor`.
 6. Reload mitten im Spiel → Spiel läuft weiter, keine Pending-Darts.
 7. Training (1 Spieler) Checkout → Toast ohne `-Infinity`.
 8. Mensch + Bot, Best of 3 Legs: Bot gewinnt Leg 1 → Bot beginnt Leg 2 und wirft von selbst weiter (kein Hängen bei "ist am Zug...").
+
+**Vom Smoke-Test gefunden und behoben:** `ScoreEntry` prüfte die Zug-Vollständigkeit nach dem Emit, der Store hatte den Dart da schon synchron ins Props-Array geschoben; jeder Zug wurde nach zwei Darts abgeschickt. Fix: Dart-Liste vor dem Emit berechnen.
 
 **Nicht gemacht (bewusst):** Nuxt 4 / Pinia 4 / Tailwind 4, Supabase (Phase B), Lint über pages/components.
