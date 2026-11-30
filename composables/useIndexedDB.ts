@@ -15,217 +15,152 @@ export interface DBSchema {
 export type StoreName = keyof DBSchema
 
 let dbInstance: IDBDatabase | null = null
+let openPromise: Promise<IDBDatabase> | null = null
+
+const resetConnection = () => {
+  dbInstance = null
+  openPromise = null
+}
+
+const describeError = (prefix: string, error: DOMException | null | undefined): Error =>
+  new Error(error ? `${prefix}: ${error.name}: ${error.message}` : prefix)
+
+const upgrade = (db: IDBDatabase) => {
+  if (!db.objectStoreNames.contains('players')) {
+    const playerStore = db.createObjectStore('players', { keyPath: 'id' })
+    playerStore.createIndex('name', 'name', { unique: false })
+    playerStore.createIndex('createdAt', 'createdAt', { unique: false })
+  }
+  if (!db.objectStoreNames.contains('matches')) {
+    const matchStore = db.createObjectStore('matches', { keyPath: 'id' })
+    matchStore.createIndex('completedAt', 'completedAt', { unique: false })
+    matchStore.createIndex('gameMode', 'gameMode', { unique: false })
+    matchStore.createIndex('winnerId', 'winnerId', { unique: false })
+  }
+  if (!db.objectStoreNames.contains('activeGames')) {
+    const gameStore = db.createObjectStore('activeGames', { keyPath: 'id' })
+    gameStore.createIndex('startedAt', 'startedAt', { unique: false })
+    gameStore.createIndex('status', 'status', { unique: false })
+  }
+  if (!db.objectStoreNames.contains('settings')) {
+    db.createObjectStore('settings', { keyPath: 'key' })
+  }
+}
 
 export const useIndexedDB = () => {
+  /**
+   * Open (or reuse) the database connection. Concurrent callers share one
+   * pending open. The connection is dropped on `versionchange` so another tab
+   * can upgrade the schema.
+   */
   const openDB = (): Promise<IDBDatabase> => {
-    return new Promise((resolve, reject) => {
-      // Check if running in browser
-      if (import.meta.server || typeof indexedDB === 'undefined') {
-        reject(new Error('IndexedDB is not available'))
-        return
-      }
+    if (import.meta.server || typeof indexedDB === 'undefined') {
+      return Promise.reject(new Error('IndexedDB is not available'))
+    }
+    if (dbInstance) return Promise.resolve(dbInstance)
+    if (openPromise) return openPromise
 
-      if (dbInstance) {
-        resolve(dbInstance)
-        return
-      }
-
+    openPromise = new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(DB_NAME, DB_VERSION)
 
       request.onerror = () => {
-        reject(new Error('Failed to open database'))
+        resetConnection()
+        reject(describeError('Failed to open database', request.error))
       }
-
-      request.onsuccess = () => {
-        dbInstance = request.result
-        resolve(dbInstance)
+      request.onblocked = () => {
+        resetConnection()
+        reject(new Error('IndexedDB upgrade blocked by another tab'))
       }
-
       request.onupgradeneeded = (event) => {
-        const db = (event.target as IDBOpenDBRequest).result
-
-        // Players store
-        if (!db.objectStoreNames.contains('players')) {
-          const playerStore = db.createObjectStore('players', { keyPath: 'id' })
-          playerStore.createIndex('name', 'name', { unique: false })
-          playerStore.createIndex('createdAt', 'createdAt', { unique: false })
+        upgrade((event.target as IDBOpenDBRequest).result)
+      }
+      request.onsuccess = () => {
+        const db = request.result
+        db.onversionchange = () => {
+          db.close()
+          resetConnection()
         }
-
-        // Matches store
-        if (!db.objectStoreNames.contains('matches')) {
-          const matchStore = db.createObjectStore('matches', { keyPath: 'id' })
-          matchStore.createIndex('completedAt', 'completedAt', { unique: false })
-          matchStore.createIndex('gameMode', 'gameMode', { unique: false })
-          matchStore.createIndex('winnerId', 'winnerId', { unique: false })
-        }
-
-        // Active games store
-        if (!db.objectStoreNames.contains('activeGames')) {
-          const gameStore = db.createObjectStore('activeGames', { keyPath: 'id' })
-          gameStore.createIndex('startedAt', 'startedAt', { unique: false })
-          gameStore.createIndex('status', 'status', { unique: false })
-        }
-
-        // Settings store
-        if (!db.objectStoreNames.contains('settings')) {
-          db.createObjectStore('settings', { keyPath: 'key' })
-        }
+        db.onclose = resetConnection
+        dbInstance = db
+        resolve(db)
       }
     })
+    return openPromise
   }
 
-  const add = async <T extends StoreName>(
-    storeName: T,
-    value: DBSchema[T]
-  ): Promise<string> => {
+  /** Run a read request and resolve with its result. */
+  const read = async <R>(storeName: StoreName, run: (store: IDBObjectStore) => IDBRequest<R>): Promise<R> => {
     const db = await openDB()
     return new Promise((resolve, reject) => {
-      const transaction = db.transaction([storeName], 'readwrite')
-      const store = transaction.objectStore(storeName)
-      const request = store.add(value)
-
-      request.onsuccess = () => {
-        resolve(request.result as string)
-      }
-
-      request.onerror = () => {
-        reject(new Error(`Failed to add to ${storeName}`))
-      }
+      const tx = db.transaction([storeName], 'readonly')
+      const request = run(tx.objectStore(storeName))
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(describeError(`Read from ${storeName} failed`, request.error))
     })
   }
 
-  const put = async <T extends StoreName>(
-    storeName: T,
-    value: DBSchema[T]
-  ): Promise<string> => {
+  /**
+   * Run one or more write requests in a single transaction. Resolves only when
+   * the transaction has committed, so quota or constraint errors surface.
+   */
+  const write = async <R>(
+    storeNames: StoreName[],
+    run: (tx: IDBTransaction) => IDBRequest<R> | undefined,
+  ): Promise<R | undefined> => {
     const db = await openDB()
     return new Promise((resolve, reject) => {
-      const transaction = db.transaction([storeName], 'readwrite')
-      const store = transaction.objectStore(storeName)
-      const request = store.put(value)
-
-      request.onsuccess = () => {
-        resolve(request.result as string)
+      const tx = db.transaction(storeNames, 'readwrite')
+      let result: R | undefined
+      const request = run(tx)
+      if (request) {
+        request.onsuccess = () => {
+          result = request.result
+        }
       }
-
-      request.onerror = () => {
-        reject(new Error(`Failed to update ${storeName}`))
-      }
+      tx.oncomplete = () => resolve(result)
+      tx.onerror = () => reject(describeError(`Write to ${storeNames.join(',')} failed`, tx.error))
+      tx.onabort = () => reject(describeError(`Write to ${storeNames.join(',')} aborted`, tx.error))
     })
   }
 
-  const get = async <T extends StoreName>(
-    storeName: T,
-    key: string
-  ): Promise<DBSchema[T] | undefined> => {
-    const db = await openDB()
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction([storeName], 'readonly')
-      const store = transaction.objectStore(storeName)
-      const request = store.get(key)
+  const add = async <T extends StoreName>(storeName: T, value: DBSchema[T]): Promise<string> =>
+    (await write([storeName], tx => tx.objectStore(storeName).add(value))) as string
 
-      request.onsuccess = () => {
-        resolve(request.result)
-      }
+  const put = async <T extends StoreName>(storeName: T, value: DBSchema[T]): Promise<string> =>
+    (await write([storeName], tx => tx.objectStore(storeName).put(value))) as string
 
-      request.onerror = () => {
-        reject(new Error(`Failed to get from ${storeName}`))
-      }
-    })
-  }
+  const get = <T extends StoreName>(storeName: T, key: string): Promise<DBSchema[T] | undefined> =>
+    read(storeName, store => store.get(key) as IDBRequest<DBSchema[T] | undefined>)
 
-  const getAll = async <T extends StoreName>(
-    storeName: T
-  ): Promise<DBSchema[T][]> => {
-    const db = await openDB()
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction([storeName], 'readonly')
-      const store = transaction.objectStore(storeName)
-      const request = store.getAll()
+  const getAll = <T extends StoreName>(storeName: T): Promise<DBSchema[T][]> =>
+    read(storeName, store => store.getAll() as IDBRequest<DBSchema[T][]>)
 
-      request.onsuccess = () => {
-        resolve(request.result)
-      }
-
-      request.onerror = () => {
-        reject(new Error(`Failed to get all from ${storeName}`))
-      }
-    })
-  }
-
-  const getAllByIndex = async <T extends StoreName>(
+  const getAllByIndex = <T extends StoreName>(
     storeName: T,
     indexName: string,
-    value: IDBValidKey | IDBKeyRange
-  ): Promise<DBSchema[T][]> => {
-    const db = await openDB()
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction([storeName], 'readonly')
-      const store = transaction.objectStore(storeName)
-      const index = store.index(indexName)
-      const request = index.getAll(value)
+    value: IDBValidKey | IDBKeyRange,
+  ): Promise<DBSchema[T][]> =>
+    read(storeName, store => store.index(indexName).getAll(value) as IDBRequest<DBSchema[T][]>)
 
-      request.onsuccess = () => {
-        resolve(request.result)
-      }
-
-      request.onerror = () => {
-        reject(new Error(`Failed to get by index from ${storeName}`))
-      }
-    })
+  const remove = async (storeName: StoreName, key: string): Promise<void> => {
+    await write([storeName], tx => tx.objectStore(storeName).delete(key))
   }
 
-  const remove = async <T extends StoreName>(
-    storeName: T,
-    key: string
-  ): Promise<void> => {
-    const db = await openDB()
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction([storeName], 'readwrite')
-      const store = transaction.objectStore(storeName)
-      const request = store.delete(key)
-
-      request.onsuccess = () => {
-        resolve()
-      }
-
-      request.onerror = () => {
-        reject(new Error(`Failed to delete from ${storeName}`))
-      }
-    })
+  const clear = async (storeName: StoreName): Promise<void> => {
+    await write([storeName], tx => tx.objectStore(storeName).clear())
   }
 
-  const clear = async <T extends StoreName>(storeName: T): Promise<void> => {
-    const db = await openDB()
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction([storeName], 'readwrite')
-      const store = transaction.objectStore(storeName)
-      const request = store.clear()
+  const count = (storeName: StoreName): Promise<number> => read(storeName, store => store.count())
 
-      request.onsuccess = () => {
-        resolve()
-      }
-
-      request.onerror = () => {
-        reject(new Error(`Failed to clear ${storeName}`))
-      }
-    })
-  }
-
-  const count = async <T extends StoreName>(storeName: T): Promise<number> => {
-    const db = await openDB()
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction([storeName], 'readonly')
-      const store = transaction.objectStore(storeName)
-      const request = store.count()
-
-      request.onsuccess = () => {
-        resolve(request.result)
-      }
-
-      request.onerror = () => {
-        reject(new Error(`Failed to count ${storeName}`))
-      }
+  /**
+   * Archive a finished game: store the match and delete the active game in
+   * one transaction, so a failure leaves both stores untouched.
+   */
+  const archiveMatch = async (match: Match, gameId: string): Promise<void> => {
+    await write(['matches', 'activeGames'], (tx) => {
+      tx.objectStore('matches').put(match)
+      tx.objectStore('activeGames').delete(gameId)
+      return undefined
     })
   }
 
@@ -238,6 +173,7 @@ export const useIndexedDB = () => {
     getAllByIndex,
     remove,
     clear,
-    count
+    count,
+    archiveMatch,
   }
 }
