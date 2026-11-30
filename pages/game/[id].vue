@@ -241,11 +241,13 @@ const totalRounds = computed(() => {
 
 const totalDarts = computed(() => currentGame.value?.players.reduce((sum, p) => sum + p.dartCount, 0) ?? 0)
 
-/** Darts to show on a player card: the pending darts for the active player, otherwise their last turn in this leg. */
+/**
+ * Darts to show on a player card: the active player shows the turn in progress
+ * (empty at turn start, so the card shows the real remaining score), everyone
+ * else shows their last turn in this leg.
+ */
 const dartsFor = (playerId: string): Dart[] => {
-  if (currentPlayer.value?.playerId === playerId && pendingDarts.value.length > 0) {
-    return pendingDarts.value
-  }
+  if (currentPlayer.value?.playerId === playerId) return pendingDarts.value
   return lastTurnsInCurrentLeg.value.get(playerId)?.darts ?? []
 }
 
@@ -363,7 +365,13 @@ const scheduleBotTurn = () => {
   }, 500)
 }
 
-watch([() => currentGame.value?.currentPlayerIndex, () => currentGame.value?.turns.length, isGameActive], scheduleBotTurn)
+// isBotExecuting is a source on purpose: when the bot's own checkout starts a leg the bot
+// opens, the game changes while the bot is still flagged as executing, so the true → false
+// transition has to re-run the scheduler.
+watch(
+  [() => currentGame.value?.currentPlayerIndex, () => currentGame.value?.turns.length, isGameActive, isBotExecuting],
+  scheduleBotTurn,
+)
 
 // Lifecycle
 let notFoundTimer: ReturnType<typeof setTimeout> | null = null

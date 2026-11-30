@@ -13,6 +13,7 @@ import type { Player } from '~/types/player'
 import type { Match, MatchPlayer } from '~/types/match'
 import { isBotPlayerId, getBotDifficultyFromId } from '~/types/bot'
 import { useIndexedDB } from '~/composables/useIndexedDB'
+import { isTurnComplete } from '~/core/game/display'
 import { toEpochMs } from '~/utils/time'
 import { DARTS_PER_TURN } from '~/utils/constants'
 
@@ -183,8 +184,12 @@ export const useGameStore = defineStore('game', () => {
   }
 
   const addDart = (dart: Dart): void => {
-    if (!isGameActive.value || isSubmitting.value) return
+    const game = currentGame.value
+    const player = currentPlayer.value
+    if (!game || !player || !isGameActive.value || isSubmitting.value) return
     if (pendingDarts.value.length >= DARTS_PER_TURN) return
+    // A bust or checkout ends the turn; taps during the auto-submit delay are ignored
+    if (isTurnComplete(player.remainingScore, pendingDarts.value, game.settings, player.hasStarted)) return
     pendingDarts.value.push({ ...dart })
   }
 

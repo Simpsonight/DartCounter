@@ -30,5 +30,6 @@ Stand 2026-11-30, Branch `feat/core-refactor`.
 5. Bot-Spiel: Exit während der Bot wirft → kein Fehler, Startseite, nach Reload kein aktives Spiel.
 6. Reload mitten im Spiel → Spiel läuft weiter, keine Pending-Darts.
 7. Training (1 Spieler) Checkout → Toast ohne `-Infinity`.
+8. Mensch + Bot, Best of 3 Legs: Bot gewinnt Leg 1 → Bot beginnt Leg 2 und wirft von selbst weiter (kein Hängen bei "ist am Zug...").
 
 **Nicht gemacht (bewusst):** Nuxt 4 / Pinia 4 / Tailwind 4, Supabase (Phase B), Lint über pages/components.

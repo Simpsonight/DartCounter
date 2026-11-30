@@ -89,6 +89,20 @@ describe('game store', () => {
     expect(store.pendingDarts).toHaveLength(3)
   })
 
+  it('addDart ignores darts once the turn is already complete (bust or checkout)', async () => {
+    const store = useGameStore()
+    await store.createGame('301', [player('a', 'A'), player('b', 'B')], std)
+    await throwTurn(store, T20x3) // a 301 → 121
+    await throwTurn(store, [d(5)]) // b
+    store.addDart(d(20, 3)) // 121 → 61
+    store.addDart(d(20, 3)) // 61 → 1 with double-out = bust, turn complete
+    store.addDart(d(5)) // tapped during the auto-submit window → ignored
+    expect(store.pendingDarts).toHaveLength(2)
+    const outcome = await store.submitTurn()
+    expect(outcome?.isBust).toBe(true)
+    expect(store.currentGame?.players[0].dartCount).toBe(5)
+  })
+
   it('undoLastDart pops pending first', async () => {
     const store = useGameStore()
     await store.createGame('501', [player('a', 'A')], std)

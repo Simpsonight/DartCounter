@@ -5,8 +5,9 @@
  * - `applyTurnToState` applies one recorded Turn (used for live play and replay).
  * - `replay` rebuilds the full state from the turn list; undo is replay minus the last turn.
  *
- * Inputs must be plain objects (no Vue proxies): the reducer clones with structuredClone
- * and never mutates its arguments.
+ * Inputs must be plain objects (no Vue proxies). The reducer copies what it changes
+ * (players, legsWon, setsWon, turns) and never mutates its arguments; turn objects
+ * themselves are shared, not copied.
  */
 import type { Dart, Game, GameContext, GameMode, GamePlayer, GameSettings, PlayerInit, Turn, TurnOutcome } from './types'
 import { isImpossibleCheckout, validateScoreEntry } from './validation'
@@ -81,9 +82,16 @@ export function initialState(game: Game): Game {
 
 /** Apply one recorded turn. Pure: returns a new Game. */
 export function applyTurnToState(game: Game, turn: Turn): Game {
-  const g = structuredClone(game)
-  const idx = g.players.findIndex(p => p.playerId === turn.playerId)
-  if (idx === -1) return g
+  const idx = game.players.findIndex(p => p.playerId === turn.playerId)
+  if (idx === -1) return game
+
+  const g: Game = {
+    ...game,
+    players: game.players.map(p => ({ ...p })),
+    legsWon: { ...game.legsWon },
+    setsWon: { ...game.setsWon },
+    turns: [...game.turns, turn],
+  }
 
   const player = g.players[idx]
   const startedBefore = player.hasStarted
@@ -102,8 +110,6 @@ export function applyTurnToState(game: Game, turn: Turn): Game {
     if (turn.isCheckout) player.successfulCheckouts += 1
   }
   player.averageScore = player.dartCount > 0 ? (player.pointsScored / player.dartCount) * 3 : 0
-
-  g.turns.push(turn)
 
   if (!turn.isCheckout) {
     g.currentPlayerIndex = (idx + 1) % n
