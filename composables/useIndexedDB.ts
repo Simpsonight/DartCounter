@@ -9,7 +9,7 @@ export interface DBSchema {
   players: Player
   matches: Match
   activeGames: Game
-  settings: { key: string; value: any }
+  settings: { key: string; value: unknown }
 }
 
 export type StoreName = keyof DBSchema
@@ -156,7 +156,7 @@ export const useIndexedDB = () => {
   const getAllByIndex = async <T extends StoreName>(
     storeName: T,
     indexName: string,
-    value: any
+    value: IDBValidKey | IDBKeyRange
   ): Promise<DBSchema[T][]> => {
     const db = await openDB()
     return new Promise((resolve, reject) => {

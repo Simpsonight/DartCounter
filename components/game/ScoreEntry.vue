@@ -18,7 +18,7 @@
 
     <!-- Numpad with integrated controls -->
     <UiNumpad
-      :selected-score="pendingScore"
+      :selected-score="pendingScore ?? undefined"
       :current-multiplier="currentMultiplier"
       :can-delete="canDelete"
       @select="handleScoreSelect"

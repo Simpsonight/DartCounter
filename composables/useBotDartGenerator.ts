@@ -2,7 +2,7 @@ import type { Dart } from '~/types/score'
 import type { GameSettings } from '~/types/game'
 import type { BotConfig, BotDifficulty } from '~/types/bot'
 import { BOT_CONFIGS } from '~/types/bot'
-import { DARTBOARD_ADJACENCY, BULL_SINGLE } from '~/utils/constants'
+import { DARTBOARD_ADJACENCY } from '~/utils/constants'
 import { hasCheckout, getCheckouts } from '~/utils/checkout-table'
 
 /**

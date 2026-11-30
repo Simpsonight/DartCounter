@@ -172,6 +172,7 @@
 
 <script setup lang="ts">
 import type { Dart } from '~/types/score'
+import type { NavigationGuardNext, RouteLocationNormalized } from 'vue-router'
 
 const route = useRoute()
 const gameId = route.params.id as string
@@ -564,7 +565,7 @@ const handleAbandonGame = async () => {
 }
 
 // Prevent accidental navigation - Vue Router guard
-onBeforeRouteLeave((to, from, next) => {
+onBeforeRouteLeave((_to: RouteLocationNormalized, _from: RouteLocationNormalized, next: NavigationGuardNext) => {
   if (isGameActive.value && !showExitConfirm.value) {
     showExitConfirm.value = true
     next(false)

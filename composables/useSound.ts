@@ -37,7 +37,7 @@ export const useSound = () => {
 
     if (!audioContext) {
       try {
-        const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
+        const AudioContextClass = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
         audioContext = new AudioContextClass()
       } catch (error) {
         console.debug('Failed to initialize audio context:', error)

@@ -1,11 +1,9 @@
 import { defineStore } from 'pinia'
 import { toRaw } from 'vue'
-import { v4 as uuidv4 } from 'uuid'
 import type { Game, GameMode, GamePlayer, GameSettings } from '~/types/game'
 import type { Turn, Dart } from '~/types/score'
 import type { Player } from '~/types/player'
 import type { Match, MatchPlayer } from '~/types/match'
-import type { BotDifficulty } from '~/types/bot'
 import { GAME_MODES } from '~/utils/constants'
 import { isBotPlayerId, getBotDifficultyFromId } from '~/types/bot'
 
@@ -29,7 +27,7 @@ export const useGameStore = defineStore('game', () => {
     error.value = null
 
     try {
-      const gameId = uuidv4()
+      const gameId = crypto.randomUUID()
       const startingScore = GAME_MODES[mode]
 
       const gamePlayers: GamePlayer[] = players.map(player => {
@@ -222,7 +220,7 @@ export const useGameStore = defineStore('game', () => {
 
     // Create turn record
     const turn: Turn = {
-      id: uuidv4(),
+      id: crypto.randomUUID(),
       gameId: game.id,
       playerId: currentPlayer.playerId,
       turnNumber: turnsInCurrentLeg + 1,  // Reset per leg

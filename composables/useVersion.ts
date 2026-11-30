@@ -1,4 +1,4 @@
-import { CHANGELOG, getCurrentVersion, getVersionInfo, type ChangelogEntry } from '~/utils/changelog'
+import { CHANGELOG, getCurrentVersion, getVersionInfo } from '~/utils/changelog'
 
 /**
  * Composable for accessing version and changelog information

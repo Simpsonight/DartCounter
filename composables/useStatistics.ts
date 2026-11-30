@@ -1,4 +1,3 @@
-import type { Match } from '~/types/match'
 import type { Turn } from '~/types/score'
 import type { GameMode } from '~/types/game'
 
@@ -266,7 +265,7 @@ export const useStatistics = () => {
 
     let totalThreeDartAvg = 0
     let totalFirstNineAvg = 0
-    let matchAverages: number[] = []
+    const matchAverages: number[] = []
 
     // Process each match
     for (const match of matches) {

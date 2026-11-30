@@ -1,5 +1,10 @@
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
+}
+
 export const useInstallPrompt = () => {
-  const deferredPrompt = ref<any>(null)
+  const deferredPrompt = ref<BeforeInstallPromptEvent | null>(null)
   const isInstallable = ref(false)
   const isInstalled = ref(false)
   const isIOS = ref(false)
@@ -10,13 +15,13 @@ export const useInstallPrompt = () => {
     if (import.meta.client) {
       // Check if running in standalone mode
       const isStandalone = window.matchMedia('(display-mode: standalone)').matches ||
-                          (window.navigator as any).standalone ||
+                          (window.navigator as Navigator & { standalone?: boolean }).standalone ||
                           document.referrer.includes('android-app://')
 
       isInstalled.value = isStandalone
 
       // Check if iOS
-      isIOS.value = /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as any).MSStream
+      isIOS.value = /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as Window & { MSStream?: unknown }).MSStream
     }
   }
 
@@ -27,7 +32,7 @@ export const useInstallPrompt = () => {
         // Prevent the mini-infobar from appearing on mobile
         e.preventDefault()
         // Stash the event so it can be triggered later
-        deferredPrompt.value = e
+        deferredPrompt.value = e as BeforeInstallPromptEvent
         isInstallable.value = true
       })
 
