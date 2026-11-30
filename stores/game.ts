@@ -1,564 +1,254 @@
 import { defineStore } from 'pinia'
-import { toRaw } from 'vue'
-import type { Game, GameMode, GamePlayer, GameSettings } from '~/types/game'
-import type { Turn, Dart } from '~/types/score'
+import { ref, computed } from 'vue'
+import type { Game, GameMode, GameSettings, Dart, Turn, TurnOutcome } from '~/core/game/types'
+import {
+  createGame as buildGame,
+  applyTurn,
+  undoLastTurn as reduceUndoTurn,
+  undoLastDart as reduceUndoDart,
+  replay,
+  legsWonFromTurns,
+} from '~/core/game/reducer'
 import type { Player } from '~/types/player'
 import type { Match, MatchPlayer } from '~/types/match'
-import { GAME_MODES } from '~/utils/constants'
 import { isBotPlayerId, getBotDifficultyFromId } from '~/types/bot'
+import { useIndexedDB } from '~/composables/useIndexedDB'
+import { toEpochMs } from '~/utils/time'
+import { DARTS_PER_TURN } from '~/utils/constants'
+
+/** Strip Vue reactivity and guarantee a JSON-safe plain object. */
+const toPlain = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+
+/** Bring a record from IndexedDB (possibly written by an older app version) into the current shape. */
+const normalizeGame = (raw: Game): Game => {
+  const game = toPlain(raw) as Game & { settings: Partial<GameSettings> }
+  return {
+    ...game,
+    startedAt: toEpochMs(raw.startedAt),
+    completedAt: raw.completedAt === undefined ? undefined : toEpochMs(raw.completedAt),
+    startingPlayerIndex: game.startingPlayerIndex ?? 0,
+    settings: {
+      doubleIn: game.settings.doubleIn ?? false,
+      doubleOut: game.settings.doubleOut ?? true,
+      sets: game.settings.sets || 1,
+      legs: game.settings.legs || 1,
+    },
+    players: game.players.map(p => ({ ...p, pointsScored: p.pointsScored ?? 0 })),
+    turns: game.turns.map((t, i) => ({ ...t, timestamp: toEpochMs(raw.turns[i]?.timestamp) })),
+  }
+}
+
+const buildMatch = (game: Game): Match => {
+  if (game.completedAt === undefined || !game.winnerId) {
+    throw new Error('Game is not completed')
+  }
+
+  const highestTurnScores = new Map<string, number>()
+  for (const turn of game.turns) {
+    highestTurnScores.set(turn.playerId, Math.max(highestTurnScores.get(turn.playerId) ?? 0, turn.totalScore))
+  }
+
+  const players: MatchPlayer[] = game.players.map(player => ({
+    playerId: player.playerId,
+    playerName: player.playerName,
+    playerAvatar: player.playerAvatar,
+    finalScore: player.remainingScore,
+    turnCount: player.turnCount,
+    dartCount: player.dartCount,
+    averageScore: player.averageScore,
+    highestTurnScore: highestTurnScores.get(player.playerId) ?? 0,
+    checkoutAttempts: player.checkoutAttempts,
+    successfulCheckouts: player.successfulCheckouts,
+  }))
+
+  const winnerSetsWon = game.setsWon[game.winnerId] ?? 0
+  const opponentSetsWon = Math.max(
+    0,
+    ...Object.entries(game.setsWon)
+      .filter(([id]) => id !== game.winnerId)
+      .map(([, count]) => count),
+  )
+
+  return {
+    id: game.id,
+    gameMode: game.mode,
+    players,
+    winnerId: game.winnerId,
+    turns: game.turns,
+    duration: game.completedAt - game.startedAt,
+    startedAt: game.startedAt,
+    completedAt: game.completedAt,
+    syncedToSupabase: false,
+    totalSets: game.settings.sets,
+    totalLegs: game.settings.legs,
+    finalSetScore: `${winnerSetsWon}-${opponentSetsWon}`,
+    setsWon: game.setsWon,
+    legsWon: legsWonFromTurns(game.turns),
+  }
+}
 
 export const useGameStore = defineStore('game', () => {
   const currentGame = ref<Game | null>(null)
+  const pendingDarts = ref<Dart[]>([])
   const loading = ref(false)
   const error = ref<string | null>(null)
+  const isSubmitting = ref(false)
 
-  const { validateScoreEntry } = useScoreValidation()
-  const { add, put, get, remove } = useIndexedDB()
+  const { put, get, remove, archiveMatch } = useIndexedDB()
 
-  /**
-   * Create a new game
-   */
-  const createGame = async (
-    mode: GameMode,
-    players: Player[],
-    settings: GameSettings
-  ): Promise<Game> => {
+  const ctx = () => ({ now: Date.now(), id: () => crypto.randomUUID() })
+
+  const persist = async (game: Game): Promise<void> => {
+    await put('activeGames', toPlain(game))
+  }
+
+  // Computed
+  const currentPlayer = computed(() => {
+    if (!currentGame.value) return null
+    return currentGame.value.players[currentGame.value.currentPlayerIndex] ?? null
+  })
+  const isCurrentPlayerBot = computed(() => currentPlayer.value?.isBot ?? false)
+  const isGameActive = computed(() => currentGame.value?.status === 'active')
+  const canUndo = computed(
+    () => isGameActive.value && (pendingDarts.value.length > 0 || (currentGame.value?.turns.length ?? 0) > 0),
+  )
+  const winner = computed(() => {
+    const game = currentGame.value
+    if (!game?.winnerId) return null
+    return game.players.find(p => p.playerId === game.winnerId) ?? null
+  })
+
+  /** Last turn of each player in the current leg (for the "last darts" display). */
+  const lastTurnsInCurrentLeg = computed(() => {
+    const game = currentGame.value
+    const map = new Map<string, Turn>()
+    if (!game) return map
+    for (const turn of game.turns) {
+      if (turn.setNumber === game.currentSet && turn.legNumber === game.currentLeg) {
+        map.set(turn.playerId, turn)
+      }
+    }
+    return map
+  })
+
+  // Actions
+  const createGame = async (mode: GameMode, players: Player[], settings: GameSettings): Promise<Game> => {
     loading.value = true
     error.value = null
-
     try {
-      const gameId = crypto.randomUUID()
-      const startingScore = GAME_MODES[mode]
-
-      const gamePlayers: GamePlayer[] = players.map(player => {
-        // Check if this is a bot player
-        const isBot = isBotPlayerId(player.id)
-        const botDifficulty = isBot ? getBotDifficultyFromId(player.id) : undefined
-
-        return {
-          playerId: player.id,
-          playerName: player.name,
-          playerAvatar: player.avatar,
-          remainingScore: startingScore,
-          turnCount: 0,
-          dartCount: 0,
-          pointsScored: 0,
-          averageScore: 0,
-          checkoutAttempts: 0,
-          successfulCheckouts: 0,
-          hasStarted: !settings.doubleIn,  // If no double-in required, player has already "started"
-          isBot,
-          botDifficulty: botDifficulty || undefined
-        }
-      })
-
-      // Initialize sets/legs tracking
-      const setsWon: Record<string, number> = {}
-      const legsWon: Record<string, number> = {}
-      players.forEach(player => {
-        setsWon[player.id] = 0
-        legsWon[player.id] = 0
-      })
-
-      // Create plain object for IndexedDB (remove Vue reactivity)
-      const game: Game = {
-        id: gameId,
+      const game = buildGame({
+        id: crypto.randomUUID(),
         mode,
-        status: 'active',
-        players: gamePlayers,
-        currentPlayerIndex: 0,
-        turns: [],
-        settings: {
-          doubleIn: settings.doubleIn,
-          doubleOut: settings.doubleOut,
-          sets: settings.sets || 1,
-          legs: settings.legs || 1
-        },
+        settings: toPlain(settings),
+        players: players.map((player) => {
+          const isBot = player.isBot ?? isBotPlayerId(player.id)
+          return {
+            playerId: player.id,
+            playerName: player.name,
+            playerAvatar: player.avatar,
+            isBot: isBot || undefined,
+            botDifficulty: isBot ? (player.botDifficulty ?? getBotDifficultyFromId(player.id) ?? undefined) : undefined,
+          }
+        }),
         startedAt: Date.now(),
-        startingPlayerIndex: 0,
-        currentSet: 1,
-        currentLeg: 1,
-        setsWon,
-        legsWon
-      }
-
-      // Save to IndexedDB (convert to plain object without Vue reactivity)
-      const plainGame = {
-        ...game,
-        settings: toRaw(game.settings),
-        players: game.players.map(p => toRaw(p))
-      }
-
-      await add('activeGames', plainGame)
-
+      })
+      await persist(game)
       currentGame.value = game
+      pendingDarts.value = []
       return game
     } catch (e) {
       error.value = 'Failed to create game'
-      console.error('Error creating game:', e)
       throw e
     } finally {
       loading.value = false
     }
   }
 
-  /**
-   * Load a game by ID
-   */
   const loadGame = async (gameId: string): Promise<Game | undefined> => {
     loading.value = true
     error.value = null
-
     try {
-      const game = await get('activeGames', gameId)
-      if (game) {
-        currentGame.value = game
-      }
+      const raw = await get('activeGames', gameId)
+      if (!raw) return undefined
+      const game = replay(normalizeGame(raw))
+      currentGame.value = game
+      pendingDarts.value = []
       return game
     } catch (e) {
       error.value = 'Failed to load game'
-      console.error('Error loading game:', e)
       throw e
     } finally {
       loading.value = false
     }
   }
 
-  /**
-   * Save completed game to match history
-   */
-  const saveToMatchHistory = async (game: Game): Promise<void> => {
-    if (!game.completedAt || !game.winnerId) {
-      throw new Error('Game is not completed')
-    }
-
-    // Calculate duration
-    const duration = game.completedAt - game.startedAt
-
-    // Calculate highest turn score for each player
-    const highestTurnScores = new Map<string, number>()
-    for (const turn of game.turns) {
-      const current = highestTurnScores.get(turn.playerId) || 0
-      highestTurnScores.set(turn.playerId, Math.max(current, turn.totalScore))
-    }
-
-    // Create match record
-    const matchPlayers: MatchPlayer[] = game.players.map(player => ({
-      playerId: player.playerId,
-      playerName: player.playerName,
-      playerAvatar: player.playerAvatar,
-      finalScore: player.remainingScore,
-      turnCount: player.turnCount,
-      dartCount: player.dartCount,
-      averageScore: player.averageScore,
-      highestTurnScore: highestTurnScores.get(player.playerId) || 0,
-      checkoutAttempts: player.checkoutAttempts,
-      successfulCheckouts: player.successfulCheckouts
-    }))
-
-    // Calculate final set score (e.g., "2-1" for winner vs best opponent)
-    const winnerSetsWon = game.setsWon[game.winnerId] || 0
-    const opponentSetCounts = Object.entries(game.setsWon)
-      .filter(([id]) => id !== game.winnerId)
-      .map(([_, count]) => count)
-    const opponentSetsWon = opponentSetCounts.length > 0 ? Math.max(...opponentSetCounts) : 0
-    const finalSetScore = `${winnerSetsWon}-${opponentSetsWon}`
-
-    const match: Match = {
-      id: game.id,
-      gameMode: game.mode,
-      players: matchPlayers,
-      winnerId: game.winnerId,
-      turns: game.turns.map(t => toRaw(t)),
-      duration,
-      startedAt: game.startedAt,
-      completedAt: game.completedAt,
-      syncedToSupabase: false,
-      totalSets: game.settings.sets || 1,
-      totalLegs: game.settings.legs || 1,
-      finalSetScore,
-      setsWon: toRaw(game.setsWon)
-    }
-
-    // Save to matches store
-    await add('matches', toRaw(match))
-
-    // Remove from active games
-    await remove('activeGames', game.id)
+  const addDart = (dart: Dart): void => {
+    if (!isGameActive.value || isSubmitting.value) return
+    if (pendingDarts.value.length >= DARTS_PER_TURN) return
+    pendingDarts.value.push({ ...dart })
   }
 
-  /**
-   * Record a turn for the current player
-   */
-  const recordTurn = async (darts: Dart[]): Promise<void> => {
-    if (!currentGame.value) {
-      throw new Error('No active game')
-    }
+  const removeLastPendingDart = (): void => {
+    pendingDarts.value.pop()
+  }
 
+  const submitTurn = async (): Promise<TurnOutcome | null> => {
     const game = currentGame.value
-    const currentPlayer = game.players[game.currentPlayerIndex]
+    if (!game || !isGameActive.value || isSubmitting.value || pendingDarts.value.length === 0) return null
 
-    // Convert darts to plain objects (remove Vue reactivity)
-    const plainDarts = darts.map(d => toRaw(d))
-
-    // Validate score entry (including double-in check)
-    const validation = validateScoreEntry(
-      plainDarts,
-      currentPlayer.remainingScore,
-      game.settings,
-      currentPlayer.hasStarted
-    )
-
-    if (!validation.isValid) {
-      throw new Error(validation.errorMessage || 'Invalid score')
-    }
-
-    // Calculate turn number within current leg (reset per leg, professional PDC format)
-    const turnsInCurrentLeg = game.turns.filter(
-      t => t.playerId === currentPlayer.playerId &&
-           t.setNumber === game.currentSet &&
-           t.legNumber === game.currentLeg
-    ).length
-
-    // Create turn record
-    const turn: Turn = {
-      id: crypto.randomUUID(),
-      gameId: game.id,
-      playerId: currentPlayer.playerId,
-      turnNumber: turnsInCurrentLeg + 1,  // Reset per leg
-      setNumber: game.currentSet,         // Track which set
-      legNumber: game.currentLeg,         // Track which leg
-      darts: plainDarts,
-      scoreBeforeTurn: currentPlayer.remainingScore,
-      scoreAfterTurn: validation.isBust
-        ? currentPlayer.remainingScore
-        : currentPlayer.remainingScore - validation.totalScore,
-      totalScore: validation.totalScore,
-      isBust: validation.isBust,
-      isCheckout: validation.isCheckout,
-      timestamp: Date.now()
-    }
-
-    // Update player stats
-    if (!validation.isBust) {
-      // If player hasn't started yet and hit a double, mark them as started
-      if (!currentPlayer.hasStarted && game.settings.doubleIn) {
-        const hasDouble = plainDarts.some(dart => dart.multiplier === 2 && dart.totalValue > 0)
-        if (hasDouble) {
-          currentPlayer.hasStarted = true
-        }
-      }
-
-      currentPlayer.remainingScore -= validation.totalScore
-      currentPlayer.dartCount += plainDarts.length
-      currentPlayer.turnCount += 1
-
-      // Update average
-      if (currentPlayer.turnCount > 0) {
-        const totalScored = GAME_MODES[game.mode] - currentPlayer.remainingScore
-        currentPlayer.averageScore = totalScored / currentPlayer.turnCount
-      }
-
-      // Track checkout attempts (based on score BEFORE the turn, not after)
-      if (turn.scoreBeforeTurn <= 170) {
-        currentPlayer.checkoutAttempts += 1
-        if (validation.isCheckout) {
-          currentPlayer.successfulCheckouts += 1
-        }
-      }
-    } else {
-      // Bust - still count the turn
-      currentPlayer.turnCount += 1
-    }
-
-    // Add turn to history
-    game.turns.push(turn)
-
-    // Check for leg/set/match completion
-    if (validation.isCheckout) {
-      // Player won this leg!
-      game.legsWon[currentPlayer.playerId] = (game.legsWon[currentPlayer.playerId] || 0) + 1
-
-      const legsNeeded = Math.ceil((game.settings.legs || 1) / 2)
-      const legsWonByPlayer = game.legsWon[currentPlayer.playerId]
-
-      if (legsWonByPlayer >= legsNeeded) {
-        // Player won the set!
-        game.setsWon[currentPlayer.playerId] = (game.setsWon[currentPlayer.playerId] || 0) + 1
-
-        const setsNeeded = Math.ceil((game.settings.sets || 1) / 2)
-        const setsWonByPlayer = game.setsWon[currentPlayer.playerId]
-
-        if (setsWonByPlayer >= setsNeeded) {
-          // Player won the match!
-          game.status = 'completed'
-          game.completedAt = Date.now()
-          game.winnerId = currentPlayer.playerId
-
-          // Save to match history and remove from active games
-          await saveToMatchHistory(game)
-
-          // Update current game state
-          currentGame.value = { ...game }
-          return
-        } else {
-          // Start new set - reset legs and scores
-          game.currentSet += 1
-          game.currentLeg = 1
-
-          // Reset legs won for all players
-          Object.keys(game.legsWon).forEach(playerId => {
-            game.legsWon[playerId] = 0
-          })
-
-          // Reset all player scores for new set
-          game.players.forEach(player => {
-            player.remainingScore = GAME_MODES[game.mode]
-            player.hasStarted = !game.settings.doubleIn
-          })
-        }
+    isSubmitting.value = true
+    try {
+      const { game: next, outcome } = applyTurn(toPlain(game), toPlain(pendingDarts.value), ctx())
+      if (outcome.matchWon) {
+        await archiveMatch(toPlain(buildMatch(next)), next.id)
       } else {
-        // Start new leg within same set - reset scores
-        game.currentLeg += 1
-
-        // Reset all player scores for new leg
-        game.players.forEach(player => {
-          player.remainingScore = GAME_MODES[game.mode]
-          player.hasStarted = !game.settings.doubleIn
-        })
+        await persist(next)
       }
-    }
-
-    // Move to next player (unless game is completed)
-    if (game.status !== 'completed') {
-      game.currentPlayerIndex = (game.currentPlayerIndex + 1) % game.players.length
-
-      // Save updated game (convert to plain object)
-      const plainGame = {
-        ...game,
-        settings: toRaw(game.settings),
-        players: game.players.map(p => toRaw(p)),
-        turns: game.turns.map(t => toRaw(t)),
-        setsWon: toRaw(game.setsWon),
-        legsWon: toRaw(game.legsWon)
-      }
-      await put('activeGames', plainGame)
-      currentGame.value = { ...game }
+      currentGame.value = next
+      pendingDarts.value = []
+      return outcome
+    } finally {
+      isSubmitting.value = false
     }
   }
 
-  /**
-   * Undo a single dart from the last turn
-   */
-  const undoLastDart = async (dart: Dart, playerId: string): Promise<void> => {
-    if (!currentGame.value || currentGame.value.turns.length === 0) {
-      return
-    }
-
-    const game = currentGame.value
-    const lastTurn = game.turns[game.turns.length - 1]
-
-    // Check if the dart belongs to the last turn
-    if (lastTurn.playerId !== playerId) {
-      return
-    }
-
-    // Find the player
-    const playerIndex = game.players.findIndex(p => p.playerId === playerId)
-    if (playerIndex === -1) return
-    const player = game.players[playerIndex]
-
-    // If this is the only dart in the turn, remove the entire turn
-    if (lastTurn.darts.length === 1) {
-      // Revert player stats
-      player.remainingScore = lastTurn.scoreBeforeTurn
-      player.turnCount = Math.max(0, player.turnCount - 1)
-
-      if (!lastTurn.isBust) {
-        player.dartCount = Math.max(0, player.dartCount - 1)
-
-        // Recalculate average
-        if (player.turnCount > 0) {
-          const totalScored = GAME_MODES[game.mode] - player.remainingScore
-          player.averageScore = totalScored / player.turnCount
-        } else {
-          player.averageScore = 0
-        }
-
-        // Revert checkout stats
-        if (lastTurn.isCheckout) {
-          player.successfulCheckouts = Math.max(0, player.successfulCheckouts - 1)
-        }
-        if (lastTurn.scoreBeforeTurn <= 170) {
-          player.checkoutAttempts = Math.max(0, player.checkoutAttempts - 1)
-        }
-      }
-
-      // Remove the turn
-      game.turns.pop()
-
-      // Revert to previous player
-      game.currentPlayerIndex = playerIndex
-
-      // If game was completed, reactivate it
-      if (game.status === 'completed') {
-        game.status = 'active'
-        game.completedAt = undefined
-        game.winnerId = undefined
-      }
-    } else {
-      // Remove just the last dart from the turn
-      const removedDart = lastTurn.darts.pop()
-      if (!removedDart) return
-
-      // Recalculate turn total
-      const newTotal = lastTurn.darts.reduce((sum, d) => sum + d.totalValue, 0)
-
-      // Update turn
-      lastTurn.totalScore = newTotal
-      lastTurn.scoreAfterTurn = lastTurn.scoreBeforeTurn - newTotal
-      lastTurn.isBust = false // Recalculate if needed
-      lastTurn.isCheckout = false // Can't be checkout anymore
-
-      // Update player stats
-      if (!lastTurn.isBust) {
-        player.remainingScore = lastTurn.scoreAfterTurn
-        player.dartCount = Math.max(0, player.dartCount - 1)
-
-        // Recalculate average
-        if (player.turnCount > 0) {
-          const totalScored = GAME_MODES[game.mode] - player.remainingScore
-          player.averageScore = totalScored / player.turnCount
-        }
-      }
-
-      // Since we removed a dart, we need to stay on this player
-      game.currentPlayerIndex = playerIndex
-    }
-
-    // Save updated game (convert all reactive objects to plain objects)
-    const plainGame = {
-      ...game,
-      settings: toRaw(game.settings),
-      players: game.players.map(p => toRaw(p)),
-      turns: game.turns.map(t => toRaw(t)),
-      setsWon: toRaw(game.setsWon),
-      legsWon: toRaw(game.legsWon)
-    }
-    await put('activeGames', plainGame)
-    currentGame.value = { ...game }
-  }
-
-  /**
-   * Undo last turn
-   */
   const undoLastTurn = async (): Promise<void> => {
-    if (!currentGame.value || currentGame.value.turns.length === 0) {
-      return
-    }
-
     const game = currentGame.value
-    const lastTurn = game.turns[game.turns.length - 1]
-
-    // Find the player who threw the last turn
-    const playerIndex = game.players.findIndex(p => p.playerId === lastTurn.playerId)
-    if (playerIndex === -1) return
-
-    const player = game.players[playerIndex]
-
-    // Revert player stats
-    player.remainingScore = lastTurn.scoreBeforeTurn
-    player.turnCount = Math.max(0, player.turnCount - 1)
-
-    if (!lastTurn.isBust) {
-      player.dartCount = Math.max(0, player.dartCount - lastTurn.darts.length)
-
-      // Recalculate average
-      if (player.turnCount > 0) {
-        const totalScored = GAME_MODES[game.mode] - player.remainingScore
-        player.averageScore = totalScored / player.turnCount
-      } else {
-        player.averageScore = 0
-      }
-
-      // Revert checkout stats
-      if (lastTurn.isCheckout) {
-        player.successfulCheckouts = Math.max(0, player.successfulCheckouts - 1)
-      }
-      if (lastTurn.scoreBeforeTurn <= 170) {
-        player.checkoutAttempts = Math.max(0, player.checkoutAttempts - 1)
-      }
-    }
-
-    // Remove the turn
-    game.turns.pop()
-
-    // Revert to previous player
-    game.currentPlayerIndex = playerIndex
-
-    // If game was completed, reactivate it
-    if (game.status === 'completed') {
-      game.status = 'active'
-      game.completedAt = undefined
-      game.winnerId = undefined
-    }
-
-    // Save updated game (convert to plain object)
-    const plainGame = {
-      ...game,
-      settings: toRaw(game.settings),
-      players: game.players.map(p => toRaw(p)),
-      turns: game.turns.map(t => toRaw(t)),
-      setsWon: toRaw(game.setsWon),
-      legsWon: toRaw(game.legsWon)
-    }
-    await put('activeGames', plainGame)
-    currentGame.value = { ...game }
+    if (!game || !isGameActive.value || isSubmitting.value || game.turns.length === 0) return
+    const next = reduceUndoTurn(toPlain(game))
+    await persist(next)
+    currentGame.value = next
+    pendingDarts.value = []
   }
 
-  /**
-   * Delete/abandon current game
-   */
+  const undoLastDart = async (): Promise<void> => {
+    const game = currentGame.value
+    if (!game || !isGameActive.value || isSubmitting.value) return
+    if (pendingDarts.value.length > 0) {
+      removeLastPendingDart()
+      return
+    }
+    if (game.turns.length === 0) return
+    const result = reduceUndoDart(toPlain(game))
+    await persist(result.game)
+    currentGame.value = result.game
+    pendingDarts.value = result.pendingDarts
+  }
+
   const abandonGame = async (): Promise<void> => {
     if (!currentGame.value) return
-
-    try {
-      await remove('activeGames', currentGame.value.id)
-      currentGame.value = null
-    } catch (e) {
-      console.error('Error abandoning game:', e)
-      throw e
-    }
+    await remove('activeGames', currentGame.value.id)
+    currentGame.value = null
+    pendingDarts.value = []
   }
-
-  // Computed properties
-  const currentPlayer = computed(() => {
-    if (!currentGame.value) return null
-    return currentGame.value.players[currentGame.value.currentPlayerIndex]
-  })
-
-  const isCurrentPlayerBot = computed(() => {
-    return currentPlayer.value?.isBot ?? false
-  })
-
-  const isGameActive = computed(() => {
-    return currentGame.value?.status === 'active'
-  })
-
-  const canUndo = computed(() => {
-    return currentGame.value && currentGame.value.turns.length > 0
-  })
-
-  const winner = computed(() => {
-    if (!currentGame.value?.winnerId) return null
-    return currentGame.value.players.find(p => p.playerId === currentGame.value?.winnerId)
-  })
 
   return {
     // State
     currentGame,
+    pendingDarts,
     loading,
     error,
+    isSubmitting,
 
     // Computed
     currentPlayer,
@@ -566,13 +256,16 @@ export const useGameStore = defineStore('game', () => {
     isGameActive,
     canUndo,
     winner,
+    lastTurnsInCurrentLeg,
 
     // Actions
     createGame,
     loadGame,
-    recordTurn,
-    undoLastDart,
+    addDart,
+    removeLastPendingDart,
+    submitTurn,
     undoLastTurn,
-    abandonGame
+    undoLastDart,
+    abandonGame,
   }
 })
