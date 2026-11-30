@@ -27,7 +27,7 @@ const createTurn = (
   totalScore,
   isBust,
   isCheckout: false,
-  timestamp: new Date()
+  timestamp: Date.now()
 })
 
 // Pure function implementations matching useStatistics.ts

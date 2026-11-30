@@ -8,14 +8,15 @@ export interface Match {
   winnerId: string
   turns: Turn[]
   duration: number
-  startedAt: Date
-  completedAt: Date
+  startedAt: number
+  completedAt: number
   syncedToSupabase: boolean
   // Sets & Legs tracking
   totalSets?: number
   totalLegs?: number
   finalSetScore?: string  // e.g., "2-1" for best of 3
   setsWon?: Record<string, number>
+  legsWon?: Record<string, number>  // legs won over the whole match, per player
 }
 
 export interface MatchPlayer {
@@ -37,7 +38,7 @@ export interface MatchSummary {
   playerNames: string[]
   winnerName: string
   duration: number
-  completedAt: Date
+  completedAt: number
   isTraining: boolean
 }
 

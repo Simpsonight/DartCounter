@@ -42,6 +42,7 @@ export const useGameStore = defineStore('game', () => {
           remainingScore: startingScore,
           turnCount: 0,
           dartCount: 0,
+          pointsScored: 0,
           averageScore: 0,
           checkoutAttempts: 0,
           successfulCheckouts: 0,
@@ -73,7 +74,8 @@ export const useGameStore = defineStore('game', () => {
           sets: settings.sets || 1,
           legs: settings.legs || 1
         },
-        startedAt: new Date(),
+        startedAt: Date.now(),
+        startingPlayerIndex: 0,
         currentSet: 1,
         currentLeg: 1,
         setsWon,
@@ -131,7 +133,7 @@ export const useGameStore = defineStore('game', () => {
     }
 
     // Calculate duration
-    const duration = game.completedAt.getTime() - game.startedAt.getTime()
+    const duration = game.completedAt - game.startedAt
 
     // Calculate highest turn score for each player
     const highestTurnScores = new Map<string, number>()
@@ -234,7 +236,7 @@ export const useGameStore = defineStore('game', () => {
       totalScore: validation.totalScore,
       isBust: validation.isBust,
       isCheckout: validation.isCheckout,
-      timestamp: new Date()
+      timestamp: Date.now()
     }
 
     // Update player stats
@@ -290,7 +292,7 @@ export const useGameStore = defineStore('game', () => {
         if (setsWonByPlayer >= setsNeeded) {
           // Player won the match!
           game.status = 'completed'
-          game.completedAt = new Date()
+          game.completedAt = Date.now()
           game.winnerId = currentPlayer.playerId
 
           // Save to match history and remove from active games

@@ -3,7 +3,7 @@
 Spec: `docs/superpowers/specs/2026-11-30-core-refactor-and-online-prep-design.md`
 Plan: `docs/superpowers/plans/2026-11-30-core-refactor-and-online-prep.md`
 
-- [ ] Task 1: Dependencies, Scripts, Typecheck, Lint, CI
+- [x] Task 1: Dependencies, Scripts, Typecheck, Lint, CI
 - [ ] Task 2: `core/game/types.ts`, `core/game/validation.ts`, `utils/time.ts`
 - [ ] Task 3: `core/game/reducer.ts` mit Replay-Undo
 - [ ] Task 4: `core/game/display.ts`
