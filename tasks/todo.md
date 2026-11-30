@@ -11,9 +11,24 @@ Plan: `docs/superpowers/plans/2026-11-30-core-refactor-and-online-prep.md`
 - [x] Task 6: Store als dünner Adapter
 - [x] Task 7: Controlled `ScoreEntry`
 - [x] Task 8: Game-Page, Bot-Abbruch, new.vue
-- [ ] Task 9: Statistik-Fixes mit echten Tests
-- [ ] Task 10: Cleanup, Doku, Smoke-Test, Final Review
+- [x] Task 9: Statistik-Fixes mit echten Tests
+- [x] Task 10: Cleanup, Doku (Smoke-Test im Browser: offen, siehe Review)
 
 ## Review
 
-(wird am Ende ausgefüllt)
+Stand 2026-11-30, Branch `feat/core-refactor`.
+
+**Automatisch verifiziert:** `npm run lint`, `npm run typecheck`, `npm test` (206 Tests, 12 Dateien), `npm run build` sind grün. `npm audit`: 61 → 10 (nur noch Moderate, alle in Nuxt-internen Dev-Dependencies).
+
+**Was sich geändert hat:** siehe Spec/Plan. Alle 15 Bugs aus der Spec-Liste sind durch Tests im Kern oder im Store abgedeckt, außer den rein manuell prüfbaren (Bot-Abbruch im Browser, Reload).
+
+**Manueller Smoke-Test (noch offen, kein Browser-Tool in dieser Session):**
+1. 2 Spieler, 501, Best of 3 Legs: Checkout → "LEG WON"-Toast, Spieler 2 beginnt Leg 2.
+2. Direkt danach Delete: beide Scores zurück, Leg-Zähler wieder 1.
+3. Leg 2 vom anderen Spieler gewinnen → Leg 3 beginnt mit Spieler 1.
+4. Best of 3 Sets, 1 Leg: erster Checkout zeigt "SET WON".
+5. Bot-Spiel: Exit während der Bot wirft → kein Fehler, Startseite, nach Reload kein aktives Spiel.
+6. Reload mitten im Spiel → Spiel läuft weiter, keine Pending-Darts.
+7. Training (1 Spieler) Checkout → Toast ohne `-Infinity`.
+
+**Nicht gemacht (bewusst):** Nuxt 4 / Pinia 4 / Tailwind 4, Supabase (Phase B), Lint über pages/components.
