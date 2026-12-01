@@ -51,6 +51,7 @@ export const useSanitize = () => {
     return name
       .trim()
       // Remove control characters (except space)
+      // eslint-disable-next-line no-control-regex
       .replace(/[\x00-\x1F\x7F]/g, '')
       // Collapse multiple spaces
       .replace(/\s+/g, ' ')

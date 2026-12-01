@@ -10,7 +10,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
-      include: ['composables/**/*.ts', 'utils/**/*.ts'],
+      include: ['core/**/*.ts', 'composables/**/*.ts', 'stores/**/*.ts', 'utils/**/*.ts'],
       exclude: ['node_modules', 'tests']
     }
   },

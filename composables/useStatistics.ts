@@ -1,6 +1,6 @@
-import type { Match } from '~/types/match'
-import type { Turn } from '~/types/score'
-import type { GameMode } from '~/types/game'
+import type { GameMode } from '~/core/game/types'
+import { threeDartAverage, firstNineAverage, countHighScores, analyzeCheckouts } from '~/core/game/stats'
+import { legsWonFromTurns } from '~/core/game/reducer'
 
 /**
  * Professional dart statistics following PDC standards
@@ -93,115 +93,6 @@ export const useStatistics = () => {
   const { filterMatches } = useMatchHistory()
 
   /**
-   * Calculate 3-dart average from turns
-   */
-  const calculateThreeDartAverage = (turns: Turn[], playerId: string): number => {
-    const playerTurns = turns.filter(t => t.playerId === playerId && !t.isBust)
-
-    if (playerTurns.length === 0) return 0
-
-    let totalScore = 0
-    let totalDarts = 0
-
-    for (const turn of playerTurns) {
-      totalScore += turn.totalScore
-      totalDarts += turn.darts.length
-    }
-
-    // 3-dart average = (total score / total darts) * 3
-    if (totalDarts === 0) return 0
-    return (totalScore / totalDarts) * 3
-  }
-
-  /**
-   * Calculate first 9 darts average (opening scoring)
-   */
-  const calculateFirstNineAverage = (turns: Turn[], playerId: string): number => {
-    const playerTurns = turns
-      .filter(t => t.playerId === playerId)
-      .sort((a, b) => a.turnNumber - b.turnNumber)
-
-    // Get first 3 turns (9 darts max)
-    const firstThreeTurns = playerTurns.slice(0, 3)
-
-    if (firstThreeTurns.length === 0) return 0
-
-    let totalScore = 0
-    let totalDarts = 0
-
-    for (const turn of firstThreeTurns) {
-      if (!turn.isBust) {
-        totalScore += turn.totalScore
-        totalDarts += turn.darts.length
-      }
-    }
-
-    if (totalDarts === 0) return 0
-    return (totalScore / totalDarts) * 3
-  }
-
-  /**
-   * Count high scores (180s, 140+, 100+)
-   */
-  const countHighScores = (turns: Turn[], playerId: string) => {
-    const playerTurns = turns.filter(t => t.playerId === playerId && !t.isBust)
-
-    let oneEighties = 0
-    let oneFourtyPlus = 0
-    let oneHundredPlus = 0
-
-    for (const turn of playerTurns) {
-      if (turn.totalScore === 180) {
-        oneEighties++
-        oneFourtyPlus++
-        oneHundredPlus++
-      } else if (turn.totalScore >= 140) {
-        oneFourtyPlus++
-        oneHundredPlus++
-      } else if (turn.totalScore >= 100) {
-        oneHundredPlus++
-      }
-    }
-
-    return { oneEighties, oneFourtyPlus, oneHundredPlus }
-  }
-
-  /**
-   * Analyze checkout statistics
-   */
-  const analyzeCheckouts = (turns: Turn[], playerId: string) => {
-    const checkoutTurns = turns.filter(
-      t => t.playerId === playerId && t.isCheckout
-    )
-
-    const checkoutsByRange = {
-      under50: 0,
-      range50to80: 0,
-      range81to100: 0,
-      range101to130: 0,
-      range131to170: 0
-    }
-
-    let totalCheckoutScore = 0
-
-    for (const turn of checkoutTurns) {
-      const score = turn.totalScore
-      totalCheckoutScore += score
-
-      if (score < 50) checkoutsByRange.under50++
-      else if (score <= 80) checkoutsByRange.range50to80++
-      else if (score <= 100) checkoutsByRange.range81to100++
-      else if (score <= 130) checkoutsByRange.range101to130++
-      else checkoutsByRange.range131to170++
-    }
-
-    return {
-      checkoutsByRange,
-      averageCheckout: checkoutTurns.length > 0 ? totalCheckoutScore / checkoutTurns.length : 0
-    }
-  }
-
-  /**
    * Get comprehensive player statistics
    * @param playerId - Player ID to get stats for
    * @param filter - Filter for training/matches: 'all' | 'matches' | 'training'
@@ -266,7 +157,8 @@ export const useStatistics = () => {
 
     let totalThreeDartAvg = 0
     let totalFirstNineAvg = 0
-    let matchAverages: number[] = []
+    let totalCheckoutScore = 0
+    let totalCheckouts = 0
 
     // Process each match
     for (const match of matches) {
@@ -279,8 +171,7 @@ export const useStatistics = () => {
       // Match history point
       const isTraining = match.players.length === 1
       const opponent = match.players.find(p => p.playerId !== playerId)
-      const matchThreeDartAvg = calculateThreeDartAverage(match.turns, playerId)
-      matchAverages.push(matchThreeDartAvg)
+      const matchThreeDartAvg = threeDartAverage(match.turns, playerId)
 
       const checkoutTurn = match.turns.find(
         t => t.playerId === playerId && t.isCheckout
@@ -322,16 +213,14 @@ export const useStatistics = () => {
       stats.checkoutsByRange.range131to170 += checkoutAnalysis.checkoutsByRange.range131to170
 
       // Highest checkout
-      const matchHighestCheckout = match.turns
-        .filter(t => t.playerId === playerId && t.isCheckout)
-        .reduce((max, t) => Math.max(max, t.totalScore), 0)
+      const matchHighestCheckout = checkoutAnalysis.highest
       stats.highestCheckout = Math.max(stats.highestCheckout, matchHighestCheckout)
 
       // Best 3-dart average
       stats.bestThreeDartAvg = Math.max(stats.bestThreeDartAvg, matchThreeDartAvg)
 
       // First nine average
-      const firstNine = calculateFirstNineAverage(match.turns, playerId)
+      const firstNine = firstNineAverage(match.turns, playerId)
       totalFirstNineAvg += firstNine
 
       // Total points scored
@@ -349,17 +238,17 @@ export const useStatistics = () => {
         matchHighestCheckout
       )
 
-      // Legs/Sets
-      if (match.totalLegs && match.totalLegs > 1) {
-        stats.legsPlayed += match.totalLegs
-        // Estimate legs won (simplified - actual tracking would need per-leg data)
-      }
-      if (match.totalSets && match.totalSets > 1) {
-        stats.setsPlayed += match.totalSets
-        if (match.setsWon) {
-          stats.setsWon += match.setsWon[playerId] || 0
-        }
-      }
+      // Legs/Sets actually played (one checkout per leg)
+      const legsWon = match.legsWon ?? legsWonFromTurns(match.turns)
+      stats.legsPlayed += Object.values(legsWon).reduce((sum, n) => sum + n, 0)
+      stats.legsWon += legsWon[playerId] ?? 0
+      const setsWon = match.setsWon ?? { [match.winnerId]: 1 }
+      stats.setsPlayed += Object.values(setsWon).reduce((sum, n) => sum + n, 0)
+      stats.setsWon += setsWon[playerId] ?? 0
+
+      // Checkout average across all matches
+      totalCheckoutScore += checkoutAnalysis.averageCheckout * checkoutAnalysis.total
+      totalCheckouts += checkoutAnalysis.total
     }
 
     // Calculate averages and percentages
@@ -373,9 +262,8 @@ export const useStatistics = () => {
       ? (stats.totalBusts / stats.totalTurns) * 100 : 0
     stats.tonEighty = stats.oneEighties
 
-    // Average checkout
-    stats.averageCheckout = stats.successfulCheckouts > 0
-      ? stats.totalPointsScored / stats.successfulCheckouts : 0
+    // Average checkout (mean of all checkout scores)
+    stats.averageCheckout = totalCheckouts > 0 ? totalCheckoutScore / totalCheckouts : 0
 
     // Calculate per-mode averages
     for (const mode of ['301', '501', '701'] as GameMode[]) {
@@ -383,7 +271,7 @@ export const useStatistics = () => {
       if (modeMatches.length > 0) {
         let modeAvgTotal = 0
         for (const match of modeMatches) {
-          modeAvgTotal += calculateThreeDartAverage(match.turns, playerId)
+          modeAvgTotal += threeDartAverage(match.turns, playerId)
         }
         stats.statsByMode[mode].threeDartAverage = modeAvgTotal / modeMatches.length
         stats.statsByMode[mode].winRate = stats.statsByMode[mode].gamesPlayed > 0
@@ -462,7 +350,7 @@ export const useStatistics = () => {
     getDetailedPlayerStats,
     getPerformanceChartData,
     getHeadToHead,
-    calculateThreeDartAverage,
-    calculateFirstNineAverage
+    calculateThreeDartAverage: threeDartAverage,
+    calculateFirstNineAverage: firstNineAverage,
   }
 }

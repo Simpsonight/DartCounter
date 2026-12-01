@@ -67,8 +67,8 @@
 </template>
 
 <script setup lang="ts">
-import type { GamePlayer, GameSettings } from '~/types/game'
-import type { Dart } from '~/types/score'
+import type { GamePlayer, GameSettings, Dart } from '~/core/game/types'
+import { provisionalScore } from '~/core/game/display'
 import { BOT_DIFFICULTY_LABELS } from '~/types/bot'
 
 interface Props {
@@ -89,7 +89,6 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const { isInCheckoutRange } = useCheckoutCalculator()
-const { calculateProvisionalScore } = useDisplayScore()
 
 // Bot difficulty label
 const difficultyLabel = computed(() => {
@@ -101,7 +100,7 @@ const difficultyLabel = computed(() => {
 const displayScore = computed(() => {
   // If this is the active player and they have darts in progress, show provisional score
   if (props.isActive && props.currentDarts.length > 0) {
-    return calculateProvisionalScore(
+    return provisionalScore(
       props.player.remainingScore,
       props.currentDarts,
       props.gameSettings,

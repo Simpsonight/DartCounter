@@ -111,8 +111,8 @@ describe('useScoreValidation', () => {
   })
 
   describe('isBust', () => {
-    const doubleOutSettings: GameSettings = { doubleIn: false, doubleOut: true }
-    const noDoubleOutSettings: GameSettings = { doubleIn: false, doubleOut: false }
+    const doubleOutSettings: GameSettings = { doubleIn: false, doubleOut: true, sets: 1, legs: 1 }
+    const noDoubleOutSettings: GameSettings = { doubleIn: false, doubleOut: false, sets: 1, legs: 1 }
 
     it('should detect bust when score goes below 0', () => {
       const darts = [createDart(20, 3)] // 60 points
@@ -146,8 +146,8 @@ describe('useScoreValidation', () => {
   })
 
   describe('isValidCheckout', () => {
-    const doubleOutSettings: GameSettings = { doubleIn: false, doubleOut: true }
-    const noDoubleOutSettings: GameSettings = { doubleIn: false, doubleOut: false }
+    const doubleOutSettings: GameSettings = { doubleIn: false, doubleOut: true, sets: 1, legs: 1 }
+    const noDoubleOutSettings: GameSettings = { doubleIn: false, doubleOut: false, sets: 1, legs: 1 }
 
     it('should validate checkout on double with double out rule', () => {
       const darts = [createDart(20, 2)] // D20 = 40
@@ -176,8 +176,8 @@ describe('useScoreValidation', () => {
   })
 
   describe('canStart', () => {
-    const doubleInSettings: GameSettings = { doubleIn: true, doubleOut: true }
-    const noDoubleInSettings: GameSettings = { doubleIn: false, doubleOut: true }
+    const doubleInSettings: GameSettings = { doubleIn: true, doubleOut: true, sets: 1, legs: 1 }
+    const noDoubleInSettings: GameSettings = { doubleIn: false, doubleOut: true, sets: 1, legs: 1 }
 
     it('should allow any dart if already started', () => {
       const dart = createDart(20, 1)
@@ -203,7 +203,7 @@ describe('useScoreValidation', () => {
   })
 
   describe('validateScoreEntry', () => {
-    const settings: GameSettings = { doubleIn: false, doubleOut: true }
+    const settings: GameSettings = { doubleIn: false, doubleOut: true, sets: 1, legs: 1 }
 
     it('should reject empty darts array', () => {
       const result = validateScoreEntry([], 501, settings)
@@ -248,7 +248,7 @@ describe('useScoreValidation', () => {
     })
 
     it('should handle double in rule - no double hit', () => {
-      const doubleInSettings: GameSettings = { doubleIn: true, doubleOut: true }
+      const doubleInSettings: GameSettings = { doubleIn: true, doubleOut: true, sets: 1, legs: 1 }
       const darts = [createDart(20, 1), createDart(20, 1), createDart(20, 1)]
       const result = validateScoreEntry(darts, 501, doubleInSettings, false)
       expect(result.isValid).toBe(true)
@@ -257,7 +257,7 @@ describe('useScoreValidation', () => {
     })
 
     it('should handle double in rule - double hit', () => {
-      const doubleInSettings: GameSettings = { doubleIn: true, doubleOut: true }
+      const doubleInSettings: GameSettings = { doubleIn: true, doubleOut: true, sets: 1, legs: 1 }
       const darts = [createDart(20, 1), createDart(20, 2), createDart(20, 1)] // S20, D20, S20
       const result = validateScoreEntry(darts, 501, doubleInSettings, false)
       expect(result.isValid).toBe(true)

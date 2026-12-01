@@ -1,5 +1,4 @@
 import { defineStore } from 'pinia'
-import { v4 as uuidv4 } from 'uuid'
 import type { Player, PlayerFormData, PlayerStats } from '~/types/player'
 
 export const usePlayersStore = defineStore('players', () => {
@@ -44,7 +43,7 @@ export const usePlayersStore = defineStore('players', () => {
 
     try {
       const newPlayer: Player = {
-        id: uuidv4(),
+        id: crypto.randomUUID(),
         name: data.name.trim(),
         avatar: data.avatar,
         createdAt: new Date(),

@@ -392,7 +392,7 @@ onMounted(async () => {
 })
 
 // Format date
-const formatDate = (date: Date): string => {
+const formatDate = (date: Date | number): string => {
   const d = new Date(date)
   const now = new Date()
   const diffMs = now.getTime() - d.getTime()

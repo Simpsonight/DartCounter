@@ -37,4 +37,6 @@ coverage
 dev-dist
 public/sw.js
 public/workbox-*.js
-docs/MULTIPLAYER_CONCEPT.md
+
+# Browser smoke test screenshots
+.smoke-shots

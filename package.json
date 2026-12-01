@@ -9,27 +9,33 @@
     "generate": "nuxt generate",
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
-    "test": "vitest",
-    "test:ui": "vitest --ui",
-    "changelog": "tsx scripts/generate-changelog.ts"
+    "test": "vitest run",
+    "changelog": "tsx scripts/generate-changelog.ts",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "nuxt typecheck",
+    "lint": "eslint --no-error-on-unmatched-pattern core composables stores utils tests",
+    "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
-    "@headlessui/vue": "^1.7.22",
     "@pinia/nuxt": "^0.5.5",
     "@vercel/analytics": "^1.6.1",
     "ios-haptics": "^0.1.4",
-    "nuxt": "^3.14.1592",
-    "uuid": "^10.0.0",
-    "vue": "latest"
+    "nuxt": "^3.21.0",
+    "vue": "^3.5.0"
   },
   "devDependencies": {
+    "@nuxt/eslint": "^1.17.0",
     "@nuxtjs/tailwindcss": "^6.12.2",
-    "tsx": "^4.7.0",
-    "@types/uuid": "^10.0.0",
+    "@types/node": "^22.20.7",
     "@vite-pwa/nuxt": "^0.10.5",
-    "@vue/test-utils": "^2.4.6",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.16.0",
+    "playwright-core": "^1.65.1",
+    "tsx": "^4.7.0",
     "typescript": "^5.6.3",
-    "vitest": "^2.1.8",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.3.14",
     "workbox-window": "^7.3.0"
   }
 }

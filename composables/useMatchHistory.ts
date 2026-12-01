@@ -8,7 +8,7 @@ export const useMatchHistory = () => {
    */
   const getAllMatches = async (): Promise<Match[]> => {
     try {
-      const matches = await getAll<Match>('matches')
+      const matches = await getAll('matches')
       // Sort by completion date (newest first)
       return matches.sort((a, b) =>
         new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime()
@@ -24,7 +24,7 @@ export const useMatchHistory = () => {
    */
   const getMatch = async (matchId: string): Promise<Match | null> => {
     try {
-      return await get<Match>('matches', matchId)
+      return (await get('matches', matchId)) ?? null
     } catch (error) {
       console.error('Failed to load match:', error)
       return null
