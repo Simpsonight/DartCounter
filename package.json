@@ -15,7 +15,8 @@
     "test:coverage": "vitest run --coverage",
     "typecheck": "nuxt typecheck",
     "lint": "eslint --no-error-on-unmatched-pattern core composables stores utils tests",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "smoke:online": "node scripts/smoke-online.mjs"
   },
   "dependencies": {
     "@pinia/nuxt": "^0.5.5",

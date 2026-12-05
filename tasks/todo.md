@@ -9,7 +9,7 @@ Plan: `docs/superpowers/plans/2026-12-05-online-multiplayer-broadcast.md`
 - [x] Task 4: Online-Store Host
 - [x] Task 5: Online-Store Gast
 - [x] Task 6: Seiten (`/online`, Lobby, Gast-Spiel, Host-Erweiterungen)
-- [ ] Task 7: `npm run smoke:online`
+- [x] Task 7: `npm run smoke:online`
 - [ ] Task 8: Doku, Review, PR
 
 ## Review
