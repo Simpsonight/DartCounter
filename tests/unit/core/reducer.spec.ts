@@ -291,3 +291,20 @@ describe('replay', () => {
     expect(legsWonFromTurns(g.turns)).toEqual({ a: 1 })
   })
 })
+
+describe('online info', () => {
+  const online = { code: 'ABCD23', hostPlayerId: 'a' }
+
+  it('is absent by default', () => {
+    expect(mk().online).toBeUndefined()
+  })
+
+  it('is kept through turns, undo and replay', () => {
+    const g0 = mk({ online })
+    expect(g0.online).toEqual(online)
+    const g1 = play(g0, [T20x3, [d(5)]])
+    expect(g1.online).toEqual(online)
+    expect(undoLastTurn(g1).online).toEqual(online)
+    expect(replay(g1).online).toEqual(online)
+  })
+})

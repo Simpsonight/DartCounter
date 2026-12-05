@@ -284,7 +284,7 @@ import type { GameMode } from '~/types/game'
 import type { Player, PlayerFormData } from '~/types/player'
 import type { BotDifficulty } from '~/types/bot'
 import { MIN_PLAYERS, MAX_PLAYERS, GAME_MODES } from '~/utils/constants'
-import { BOT_CONFIGS, BOT_DIFFICULTY_LABELS, generateBotId, isBotPlayerId } from '~/types/bot'
+import { BOT_CONFIGS, BOT_DIFFICULTY_LABELS, createBotPlayer, generateBotId, isBotPlayerId } from '~/types/bot'
 
 useHead({
   title: 'New Game'
@@ -389,27 +389,7 @@ const addBotPlayer = () => {
     return
   }
 
-  const config = BOT_CONFIGS[selectedBotDifficulty.value]
-  const botPlayer: Player = {
-    id: generateBotId(selectedBotDifficulty.value),
-    name: config.name,
-    avatar: undefined,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-    isBot: true,
-    botDifficulty: selectedBotDifficulty.value,
-    stats: {
-      gamesPlayed: 0,
-      gamesWon: 0,
-      totalDarts: 0,
-      totalScore: 0,
-      averageScore: 0,
-      highestCheckout: 0,
-      checkoutPercentage: 0
-    }
-  }
-
-  selectedPlayers.value.push(botPlayer)
+  selectedPlayers.value.push(createBotPlayer(selectedBotDifficulty.value))
 }
 
 // Change bot difficulty (updates existing bot player)

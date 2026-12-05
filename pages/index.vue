@@ -25,6 +25,9 @@
         <UiButton variant="primary" full-width @click="navigateTo('/game/new')">
           New Game
         </UiButton>
+        <UiButton variant="secondary" full-width @click="navigateTo('/online')">
+          <span class="flex items-center justify-center gap-2"><span>🌐</span> Online spielen</span>
+        </UiButton>
         <UiButton variant="secondary" full-width @click="navigateTo('/players')">
           Players
         </UiButton>

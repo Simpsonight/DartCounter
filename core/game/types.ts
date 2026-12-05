@@ -70,6 +70,13 @@ export interface Game {
   currentLeg: number // 1-based
   setsWon: Record<string, number> // playerId -> sets won
   legsWon: Record<string, number> // playerId -> legs won in current set
+  online?: OnlineInfo // set for games hosted online; carried along, never read by the rules
+}
+
+/** Room the game is hosted in, so the host can rejoin after a reload. */
+export interface OnlineInfo {
+  code: string
+  hostPlayerId: string
 }
 
 export interface PlayerInit {

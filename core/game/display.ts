@@ -2,7 +2,7 @@
  * Pure helpers for the score-entry UI: provisional score while a turn is in
  * progress and the rule for when a turn is complete.
  */
-import type { Dart, GameSettings } from './types'
+import type { Dart, Game, GameSettings, Turn } from './types'
 import { validateScoreEntry } from './validation'
 import { DARTS_PER_TURN, SEGMENTS } from '~/utils/constants'
 
@@ -44,3 +44,14 @@ export const setsWonByOthers = (setsWon: Record<string, number>, playerId: strin
       .filter(([id]) => id !== playerId)
       .map(([, count]) => count),
   )
+
+/** Last turn of each player in the current set and leg (for the "last darts" display). */
+export const lastTurnsInLeg = (game: Pick<Game, 'turns' | 'currentSet' | 'currentLeg'>): Map<string, Turn> => {
+  const map = new Map<string, Turn>()
+  for (const turn of game.turns) {
+    if (turn.setNumber === game.currentSet && turn.legNumber === game.currentLeg) {
+      map.set(turn.playerId, turn)
+    }
+  }
+  return map
+}

@@ -19,6 +19,9 @@ export interface AppSettings {
 
   // Theme (for future use)
   theme: 'dark' | 'light' | 'system'
+
+  // Online play: the local player this device plays as
+  onlinePlayerId?: string
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

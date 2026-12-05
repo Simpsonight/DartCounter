@@ -18,114 +18,33 @@
     </div>
 
     <!-- Active Game -->
-    <div v-else-if="isGameActive" class="flex flex-col h-screen">
-      <!-- Header (fixed height) -->
-      <GameHeader
-        :title="`${currentGame.mode} Game`"
-        @exit="showExitConfirm = true"
-      />
-
-      <!-- Scrollable Content Area -->
-      <div ref="scrollContainerRef" class="flex-1 overflow-y-auto overscroll-contain">
-        <div class="max-w-2xl mx-auto px-4 pt-4 pb-6 space-y-3">
-          <!-- Player Cards -->
-          <div class="space-y-2">
-            <GamePlayerCard
-              v-for="(player, index) in currentGame.players"
-              :key="player.playerId"
-              :ref="el => setPlayerCardRef(el, index)"
-              :player="player"
-              :is-active="index === currentGame.currentPlayerIndex"
-              :current-darts="dartsFor(player.playerId)"
-              :game-settings="currentGame.settings"
-            />
-          </div>
-
-          <!-- Sets & Legs Display (if more than 1 set or leg) -->
-          <div v-if="showSetsLegs" class="card bg-slate-900/50 border-l-4 border-l-primary-500 py-3">
-            <div class="flex items-center justify-between mb-2">
-              <div>
-                <div class="text-xs text-slate-400">Match Status</div>
-                <div class="text-lg font-bold text-white">
-                  Set {{ currentGame.currentSet }} - Leg {{ currentGame.currentLeg }}
-                </div>
-              </div>
-            </div>
-
-            <!-- Sets/Legs won by each player (compact) -->
-            <div class="flex gap-2 text-xs">
-              <div
-                v-for="player in currentGame.players"
-                :key="player.playerId"
-                class="flex-1 p-2 bg-slate-800 rounded"
-              >
-                <div class="font-medium text-white truncate">{{ player.playerName }}</div>
-                <div class="text-slate-400">
-                  S: <span class="text-white font-bold">{{ currentGame.setsWon[player.playerId] || 0 }}</span>
-                  L: <span class="text-white font-bold">{{ currentGame.legsWon[player.playerId] || 0 }}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Game Stats Summary (more compact) -->
-          <div class="card bg-slate-900/50 py-2">
-            <div class="grid grid-cols-3 gap-2 text-center">
-              <div>
-                <div class="text-xl font-bold text-white">{{ currentGame.mode }}</div>
-                <div class="text-xs text-slate-400">Mode</div>
-              </div>
-              <div>
-                <div class="text-xl font-bold text-white">{{ totalRounds }}</div>
-                <div class="text-xs text-slate-400">Rounds</div>
-              </div>
-              <div>
-                <div class="text-xl font-bold text-white">{{ totalDarts }}</div>
-                <div class="text-xs text-slate-400">Darts</div>
-              </div>
-            </div>
-          </div>
+    <GameScreen
+      v-else-if="isGameActive"
+      :game="currentGame"
+      :pending-darts="pendingDarts"
+      :can-delete="canUndo"
+      :input-mode="inputMode"
+      :waiting-text="waitingText"
+      :title="isOnline ? `${currentGame.mode} Online` : `${currentGame.mode} Game`"
+      @dart="handleDart"
+      @submit="handleSubmit"
+      @delete="handleDeleteLast"
+      @exit="showExitConfirm = true"
+    >
+      <template v-if="isOnline" #banner>
+        <div class="flex items-center justify-between text-xs px-1" :class="onlineConnected ? 'text-slate-400' : 'text-amber-400'">
+          <span class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full" :class="onlineConnected ? 'bg-green-400' : 'bg-amber-400 animate-pulse'" />
+            {{ onlineConnected ? `Raum ${currentGame.online?.code} · ${online.presence.length} online` : 'Verbindung unterbrochen...' }}
+          </span>
         </div>
-      </div>
-
-      <!-- Fixed Bottom: Checkout Suggestions + Score Entry -->
-      <div class="flex-shrink-0 bg-slate-950 border-t border-slate-800 safe-bottom">
-        <!-- Checkout Suggestions (compact bar) - only shown if enabled in settings -->
-        <GameCheckoutSuggestions
-          v-if="currentPlayer && showCheckoutHints"
-          :remaining-score="provisionalScore"
-          :darts-thrown="pendingDarts.length"
-        />
-
-        <!-- Score Entry with Numpad (only for human players) -->
-        <div class="max-w-2xl mx-auto px-4 py-3">
-          <!-- Bot Turn Indicator -->
-          <div v-if="isCurrentPlayerBot && isBotExecuting" class="text-center py-6">
-            <div class="text-4xl mb-3 animate-bounce">🤖</div>
-            <p class="text-lg text-primary-400 animate-pulse">{{ currentPlayer?.playerName }} wirft...</p>
-          </div>
-
-          <!-- Waiting for Bot to Start -->
-          <div v-else-if="isCurrentPlayerBot && !isBotExecuting" class="text-center py-6">
-            <div class="text-4xl mb-3">🎯</div>
-            <p class="text-slate-400">{{ currentPlayer?.playerName }} ist am Zug...</p>
-          </div>
-
-          <!-- Human Player Score Entry -->
-          <GameScoreEntry
-            v-else-if="currentPlayer"
-            :darts="pendingDarts"
-            :remaining-score="currentPlayer.remainingScore"
-            :game-settings="currentGame.settings"
-            :has-started="currentPlayer.hasStarted"
-            :can-delete="canUndo"
-            @dart="handleDart"
-            @submit="handleSubmit"
-            @delete="handleDeleteLast"
-          />
-        </div>
-      </div>
-    </div>
+      </template>
+      <template v-if="remoteHuman" #waiting-actions>
+        <UiButton class="mt-4" variant="ghost" size="sm" @click="enterForRemote = true">
+          Für {{ currentPlayer?.playerName }} eintragen
+        </UiButton>
+      </template>
+    </GameScreen>
 
     <!-- Game Completed -->
     <GameCompletedScreen
@@ -146,7 +65,7 @@
     >
       <div class="space-y-4">
         <p class="text-slate-300">
-          Are you sure you want to exit this game? Your progress will be lost.
+          {{ isOnline ? 'Die Runde wird für alle Mitspieler beendet.' : 'Are you sure you want to exit this game? Your progress will be lost.' }}
         </p>
 
         <div class="flex gap-3 pt-2">
@@ -171,16 +90,15 @@
 </template>
 
 <script setup lang="ts">
-import type { ComponentPublicInstance } from 'vue'
 import type { NavigationGuardNext, RouteLocationNormalized } from 'vue-router'
 import type { Dart, TurnOutcome } from '~/core/game/types'
-import { provisionalScore as calcProvisionalScore, setsWonByOthers } from '~/core/game/display'
+import type { Player } from '~/types/player'
+import type { GameInputMode } from '~/components/game/GameScreen.vue'
 
 const route = useRoute()
 const gameId = route.params.id as string
 
 const gameStore = useGameStore()
-const settingsStore = useSettingsStore()
 const {
   currentGame,
   pendingDarts,
@@ -190,12 +108,12 @@ const {
   isCurrentPlayerBot,
   winner,
   canUndo,
-  lastTurnsInCurrentLeg,
 } = storeToRefs(gameStore)
-const { showCheckoutHints } = storeToRefs(settingsStore)
 const { executeBotTurn, isExecuting: isBotExecuting, cancel: cancelBot } = useBotPlayer()
 const toast = useToast()
-const sound = useSound()
+const { announce } = useOutcomeAnnouncer()
+const online = useOnlineStore()
+const playersStore = usePlayersStore()
 
 useHead({
   title: () => currentGame.value ? `${currentGame.value.mode} Game` : 'Game',
@@ -203,62 +121,55 @@ useHead({
 
 const showExitConfirm = ref(false)
 
-// Refs for auto-scrolling to active player
-const scrollContainerRef = ref<HTMLElement | null>(null)
-const playerCardRefs = ref<Map<number, HTMLElement>>(new Map())
-
-const setPlayerCardRef = (el: Element | ComponentPublicInstance | null, index: number) => {
-  if (!el) return
-  const node = '$el' in el ? (el.$el as HTMLElement) : (el as HTMLElement)
-  playerCardRefs.value.set(index, node)
-}
-
-const scrollToActivePlayer = () => {
-  if (!currentGame.value || !scrollContainerRef.value) return
-  const activeCard = playerCardRefs.value.get(currentGame.value.currentPlayerIndex)
-  // 'start' keeps the card above the fixed bottom numpad
-  activeCard?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
-
-watch(() => currentGame.value?.currentPlayerIndex, (newIndex, oldIndex) => {
-  if (newIndex !== oldIndex && newIndex !== undefined) {
-    nextTick(scrollToActivePlayer)
-  }
+// Online (this device is the host)
+const isOnline = computed(() => !!currentGame.value?.online)
+const onlineConnected = computed(() => online.status === 'connected')
+/** A remote human is on throw: they enter their darts on their own device. */
+const remoteHuman = computed(
+  () => isOnline.value && !!currentPlayer.value && !currentPlayer.value.isBot
+    && currentPlayer.value.playerId !== currentGame.value?.online?.hostPlayerId,
+)
+/** Host opted in to enter the darts for the remote player (e.g. their phone died). */
+const enterForRemote = ref(false)
+watch(() => currentGame.value?.currentPlayerIndex, () => {
+  enterForRemote.value = false
 })
 
-// Derived display values
-const showSetsLegs = computed(() => {
-  const settings = currentGame.value?.settings
-  return !!settings && (settings.sets > 1 || settings.legs > 1)
+/** Who gets the bottom area: a throwing bot, a bot about to start, a remote player, or the numpad. */
+const inputMode = computed<GameInputMode>(() => {
+  if (isCurrentPlayerBot.value) return isBotExecuting.value ? 'bot' : 'waiting'
+  if (remoteHuman.value && !enterForRemote.value) return 'waiting'
+  return 'numpad'
 })
+const waitingText = computed(() =>
+  remoteHuman.value && currentPlayer.value ? `${currentPlayer.value.playerName} wirft...` : undefined,
+)
 
-const totalRounds = computed(() => {
+/** Rejoin the room after a reload of the host's game page. */
+const ensureHosting = async () => {
   const game = currentGame.value
-  if (!game) return 0
-  const turnsInLeg = game.turns.filter(t => t.setNumber === game.currentSet && t.legNumber === game.currentLeg).length
-  return Math.floor(turnsInLeg / game.players.length) + 1
-})
-
-const totalDarts = computed(() => currentGame.value?.players.reduce((sum, p) => sum + p.dartCount, 0) ?? 0)
-
-/**
- * Darts to show on a player card: the active player shows the turn in progress
- * (empty at turn start, so the card shows the real remaining score), everyone
- * else shows their last turn in this leg.
- */
-const dartsFor = (playerId: string): Dart[] => {
-  if (currentPlayer.value?.playerId === playerId) return pendingDarts.value
-  return lastTurnsInCurrentLeg.value.get(playerId)?.darts ?? []
+  if (!game?.online) return
+  if (online.role === 'host' && online.code === game.online.code) return
+  const seat = game.players.find(p => p.playerId === game.online?.hostPlayerId)
+  const stored = await playersStore.getPlayer(game.online.hostPlayerId).catch(() => undefined)
+  const me: Player = stored ?? {
+    id: game.online.hostPlayerId,
+    name: seat?.playerName ?? 'Host',
+    avatar: seat?.playerAvatar,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    stats: { gamesPlayed: 0, gamesWon: 0, totalDarts: 0, totalScore: 0, averageScore: 0, highestCheckout: 0, checkoutPercentage: 0 },
+  }
+  try {
+    await online.rehost(game.online.code, me)
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : 'Raum konnte nicht geöffnet werden', 'Online')
+  }
 }
 
-const provisionalScore = computed(() => {
-  if (!currentPlayer.value || !currentGame.value) return 0
-  return calcProvisionalScore(
-    currentPlayer.value.remainingScore,
-    pendingDarts.value,
-    currentGame.value.settings,
-    currentPlayer.value.hasStarted,
-  )
+// Turns submitted by guests are played by the online store; announce them here.
+watch(() => online.lastRemoteOutcome, (outcome) => {
+  if (outcome && currentGame.value) announce(outcome, currentGame.value)
 })
 
 // Turn handling
@@ -284,51 +195,7 @@ const handleDeleteLast = async () => {
 }
 
 const announceOutcome = (outcome: TurnOutcome) => {
-  const game = currentGame.value
-  if (!game) return
-  const pid = outcome.turn.playerId
-  const name = game.players.find(p => p.playerId === pid)?.playerName ?? 'Player'
-
-  if (outcome.isBust) {
-    sound.playBust()
-    toast.warning(`${name}'s turn was void. Score remains at ${outcome.turn.scoreBeforeTurn}.`, 'BUST!')
-    return
-  }
-
-  if (outcome.matchWon) {
-    sound.playWinMatch()
-    toast.success(`${name} wins the match ${game.setsWon[pid] ?? 0}-${setsWonByOthers(game.setsWon, pid)}!`, '🏆 MATCH WON!')
-    return
-  }
-
-  if (outcome.setWon) {
-    sound.playCheckout()
-    toast.success(
-      `${name} wins Set ${outcome.setNumber}! Score: ${outcome.setScore?.winner ?? 0}-${setsWonByOthers(game.setsWon, pid)}`,
-      '🎯 SET WON!',
-    )
-    return
-  }
-
-  if (outcome.legWon) {
-    sound.playCheckout()
-    if (game.settings.legs > 1) {
-      toast.success(`${name} wins Leg ${outcome.legNumber} with a checkout of ${outcome.turn.totalScore}!`, '✓ LEG WON!')
-    } else {
-      toast.success(`${name} wins with a checkout of ${outcome.turn.totalScore}!`, 'CHECKOUT!')
-    }
-    return
-  }
-
-  const total = outcome.turn.totalScore
-  if (total === 180) {
-    sound.play180()
-    toast.success(`${name} scores ONE HUNDRED AND EIGHTY!`, '🎯 180!')
-  } else if (total >= 140) {
-    sound.playHighScore()
-  } else if (total >= 100) {
-    sound.playConfirm()
-  }
+  if (currentGame.value) announce(outcome, currentGame.value)
 }
 
 // Bot turns
@@ -388,6 +255,7 @@ onMounted(async () => {
     return
   }
   scheduleBotTurn()
+  await ensureHosting()
 })
 
 onBeforeUnmount(() => {
@@ -395,11 +263,14 @@ onBeforeUnmount(() => {
   cancelBot()
   if (notFoundTimer) clearTimeout(notFoundTimer)
   window.removeEventListener('beforeunload', handleBeforeUnload)
+  // A finished online match: the room is no longer needed once the host leaves the page.
+  if (online.role === 'host' && !isGameActive.value) void online.closeRoom()
 })
 
 const handleAbandonGame = async () => {
   clearBotStartTimer()
   cancelBot()
+  if (online.role === 'host') await online.abandon()
   await gameStore.abandonGame()
   navigateTo('/')
 }

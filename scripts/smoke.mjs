@@ -244,6 +244,14 @@ await step('8. Human + bot, best of 3 legs: bot wins leg 1 and opens leg 2 by it
   await shot('bot-opens-leg2')
 })
 
+await step('9. /online without Supabase config shows the hint, no errors', async () => {
+  await page.goto(`${BASE}/online`)
+  await page.getByText('Online-Modus ist nicht konfiguriert').waitFor({ state: 'visible', timeout: 5000 })
+  await page.goto(`${BASE}/online/join/ABCD23`)
+  await page.getByText('Online-Modus ist nicht konfiguriert').waitFor({ state: 'visible', timeout: 5000 })
+  await shot('online-unconfigured')
+})
+
 await shot('final')
 await browser.close()
 server?.kill()

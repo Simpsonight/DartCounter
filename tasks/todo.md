@@ -1,37 +1,36 @@
-# Phase A: Core-Refactor, Bugfixes, Online-Vorbereitung
+# Phase B: Online-Runde über Broadcast
 
-Spec: `docs/superpowers/specs/2026-11-30-core-refactor-and-online-prep-design.md`
-Plan: `docs/superpowers/plans/2026-11-30-core-refactor-and-online-prep.md`
+Spec: `docs/superpowers/specs/2026-12-01-online-multiplayer-design.md`
+Plan: `docs/superpowers/plans/2026-12-05-online-multiplayer-broadcast.md`
 
-- [x] Task 1: Dependencies, Scripts, Typecheck, Lint, CI
-- [x] Task 2: `core/game/types.ts`, `core/game/validation.ts`, `utils/time.ts`
-- [x] Task 3: `core/game/reducer.ts` mit Replay-Undo
-- [x] Task 4: `core/game/display.ts`
-- [x] Task 5: IndexedDB-Härtung (atomares Archiv, Promise-Cache, versionchange)
-- [x] Task 6: Store als dünner Adapter
-- [x] Task 7: Controlled `ScoreEntry`
-- [x] Task 8: Game-Page, Bot-Abbruch, new.vue
-- [x] Task 9: Statistik-Fixes mit echten Tests
-- [x] Task 10: Cleanup, Doku, Smoke-Test im Browser (8/8 grün, `npm run smoke`)
+- [x] Task 1: `GameScreen` extrahieren, `lastTurnsInLeg`
+- [x] Task 2: `Game.online`, Raumcodes, `buildMatch`, `createBotPlayer`, `onlinePlayerId`
+- [x] Task 3: Supabase-Client, `useRoomChannel`
+- [x] Task 4: Online-Store Host
+- [x] Task 5: Online-Store Gast
+- [x] Task 6: Seiten (`/online`, Lobby, Gast-Spiel, Host-Erweiterungen)
+- [x] Task 7: `npm run smoke:online`
+- [x] Task 8: Doku (README, CLAUDE.md), Review, PR
 
 ## Review
 
-Stand 2026-11-30, Branch `feat/core-refactor`.
+Stand 2026-12-05, Branch `feat/online-broadcast`.
 
-**Automatisch verifiziert:** `npm run lint`, `npm run typecheck`, `npm test` (206 Tests, 12 Dateien), `npm run build` sind grün. `npm audit`: 61 → 10 (nur noch Moderate, alle in Nuxt-internen Dev-Dependencies).
+- Gates: Lint, Typecheck, 246 Unit-Tests, Build, `npm run smoke` 9/9 (lokaler Pfad nach `GameScreen`-Extraktion unverändert, `/online` ohne Konfiguration zeigt den Hinweis).
+- `npm run smoke:online` gegen Simons Supabase-Projekt: 8/8 grün, keine Konsolenfehler. Erster Lauf fand den Stale-Echo-Bug (siehe lessons), danach gefixt.
+- Bewusst nicht gemacht: Host-Wechsel, Zuschauer-Einstieg per eigener Seite (ergibt sich über Join nach Start), Cleanup alter Räume (es gibt keine), serverseitige Validierung.
+- Abweichung vom ersten Phase-B-Entwurf (Event-Log + RLS + Anonymous Auth): auf Simons Wunsch durch Host-authoritativen Broadcast ersetzt, siehe Spec Abschnitt 3.
 
-**Was sich geändert hat:** siehe Spec/Plan. Alle 15 Bugs aus der Spec-Liste sind durch Tests im Kern oder im Store abgedeckt, außer den rein manuell prüfbaren (Bot-Abbruch im Browser, Reload).
+### Final Review (frischer Reviewer, 2026-12-05)
 
-**Smoke-Test im Browser (automatisiert mit `scripts/smoke.mjs`, headless Chrome, 2026-11-30: 8/8 bestanden, keine Konsolenfehler):**
-1. 2 Spieler, 501, Best of 3 Legs: Checkout → "LEG WON"-Toast, Spieler 2 beginnt Leg 2.
-2. Direkt danach Delete: beide Scores zurück, Leg-Zähler wieder 1.
-3. Leg 2 vom anderen Spieler gewinnen → Leg 3 beginnt mit Spieler 1.
-4. Best of 3 Sets, 1 Leg: erster Checkout zeigt "SET WON".
-5. Bot-Spiel: Exit während der Bot wirft → kein Fehler, Startseite, nach Reload kein aktives Spiel.
-6. Reload mitten im Spiel → Spiel läuft weiter, keine Pending-Darts.
-7. Training (1 Spieler) Checkout → Toast ohne `-Infinity`.
-8. Mensch + Bot, Best of 3 Legs: Bot gewinnt Leg 1 → Bot beginnt Leg 2 und wirft von selbst weiter (kein Hängen bei "ist am Zug...").
+Verdict: "Ready with small fixes". Umgesetzt im Fix-Pass (alle mit Test oder Smoke verifiziert):
+- Important 1: Stale-Echo verkürzt Gast-Pending (bereits durch smoke:online gefunden) → Präfix-Regel mit 1,5-s-Fenster.
+- Important 2: Verbindungsfehler unsichtbar → Lobby zeigt "Keine Verbindung", Toast nach createRoom/join bei `status === 'error'`.
+- Minor 3: Bot-Start wartete auf den Raum-Rejoin → `scheduleBotTurn()` vor `ensureHosting()`.
+- Minor 4: Intents vom Netz ungeprüft → `parseIntent`/`sanitizeDart` (Dart aus score/multiplier neu gebaut, Unbekanntes verworfen).
+- Minor 5: Lobby-`state` trug das letzte lokale Spiel mit → in der Lobby `game: null`.
+- Minor 6: `deriveOutcome` prüft jetzt, dass der angehängte Turn vom erwarteten Werfer stammt.
+- Minor 7: Zurück-Pfeil/Navigation aus der Lobby → `onBeforeRouteLeave` schließt den Raum (Host) bzw. verlässt ihn (Gast).
+- Minor 8: README-Satz zu Host-Reload (offene Gast-Darts gehen verloren) und öffentlichen Channels.
 
-**Vom Smoke-Test gefunden und behoben:** `ScoreEntry` prüfte die Zug-Vollständigkeit nach dem Emit, der Store hatte den Dart da schon synchron ins Props-Array geschoben; jeder Zug wurde nach zwei Darts abgeschickt. Fix: Dart-Liste vor dem Emit berechnen.
-
-**Nicht gemacht (bewusst):** Nuxt 4 / Pinia 4 / Tailwind 4, Supabase (Phase B), Lint über pages/components.
+Deferred minor: Lobby ist nach Gast-Reload einen Frame sichtbar, bevor zur Join-Seite umgeleitet wird (kosmetisch).
