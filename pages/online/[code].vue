@@ -9,9 +9,9 @@
         <div class="card text-center space-y-3">
           <div class="text-xs text-slate-400 uppercase tracking-wide">Raum-Code</div>
           <div class="text-5xl font-mono font-bold text-primary-400 tracking-[0.3em]">{{ code }}</div>
-          <div class="flex items-center justify-center gap-2 text-xs" :class="connected ? 'text-green-400' : 'text-amber-400'">
-            <span class="w-2 h-2 rounded-full" :class="connected ? 'bg-green-400' : 'bg-amber-400 animate-pulse'" />
-            {{ connected ? 'Verbunden' : 'Verbinde...' }}
+          <div class="flex items-center justify-center gap-2 text-xs" :class="connected ? 'text-green-400' : connectionFailed ? 'text-dart-red' : 'text-amber-400'">
+            <span class="w-2 h-2 rounded-full" :class="connected ? 'bg-green-400' : connectionFailed ? 'bg-dart-red' : 'bg-amber-400 animate-pulse'" />
+            {{ connected ? 'Verbunden' : connectionFailed ? 'Keine Verbindung (Supabase-URL und Key prüfen)' : 'Verbinde...' }}
           </div>
           <UiButton variant="secondary" full-width @click="share">Link teilen</UiButton>
         </div>
@@ -227,6 +227,7 @@
 </template>
 
 <script setup lang="ts">
+import type { RouteLocationNormalized } from 'vue-router'
 import type { GameInputMode } from '~/components/game/GameScreen.vue'
 import type { GameMode } from '~/core/game/types'
 import type { BotDifficulty } from '~/types/bot'
@@ -249,6 +250,7 @@ const bestOf = [1, 3, 5]
 
 const isHost = computed(() => online.role === 'host')
 const connected = computed(() => online.status === 'connected')
+const connectionFailed = computed(() => online.status === 'error')
 const seatCount = computed(() => online.humans.length + online.config.bots.length)
 const busy = ref(false)
 const showExitConfirm = ref(false)
@@ -256,6 +258,17 @@ const showExitConfirm = ref(false)
 // A reload loses the room membership: send the guest back through the join page.
 onMounted(() => {
   if (online.role === null || online.code !== code) navigateTo(`/online/join/${code}`, { replace: true })
+})
+
+// Leaving this page by any route (back arrow, browser back) ends the membership:
+// the host closes the lobby (unless they are heading into their own game), a guest leaves.
+onBeforeRouteLeave((to: RouteLocationNormalized) => {
+  if (online.code !== code) return
+  if (isHost.value) {
+    if (online.phase === 'lobby' && !to.path.startsWith('/game/')) void online.abandon()
+  } else {
+    void online.leave()
+  }
 })
 
 // ---- lobby (host)

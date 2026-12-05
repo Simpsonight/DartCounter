@@ -254,8 +254,8 @@ onMounted(async () => {
     notFoundTimer = setTimeout(() => navigateTo('/'), 2000)
     return
   }
-  await ensureHosting()
   scheduleBotTurn()
+  await ensureHosting()
 })
 
 onBeforeUnmount(() => {

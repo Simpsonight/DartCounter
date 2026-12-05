@@ -48,6 +48,7 @@ const join = async () => {
   busy.value = true
   try {
     await online.join(code, me.value)
+    if (online.status === 'error') toast.error('Keine Verbindung zu Supabase. URL und Key prüfen.', 'Online')
     await navigateTo(`/online/${code}`)
   } catch (error) {
     toast.error(error instanceof Error ? error.message : 'Beitritt fehlgeschlagen', 'Fehler')

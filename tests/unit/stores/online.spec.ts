@@ -155,7 +155,7 @@ describe('online store · host', () => {
     intent(room, { from: 'anna', type: 'dart', dart: d(20, 3) })
     await flush()
     expect(gameStore.pendingDarts).toHaveLength(1)
-    expect(lastState(room).pendingDarts).toEqual([d(20, 3)])
+    expect(lastState(room).pendingDarts).toEqual([{ score: 20, multiplier: 3, totalValue: 60, segment: 'T20' }])
   })
 
   it('ignores dart and submit intents from a player who is not on throw', async () => {
@@ -198,7 +198,7 @@ describe('online store · host', () => {
     intent(room, { from: 'anna', type: 'dart', dart: d(19, 3) })
     intent(room, { from: 'anna', type: 'undo' })
     await flush()
-    expect(gameStore.pendingDarts).toEqual([d(20, 3)])
+    expect(gameStore.pendingDarts).toMatchObject([{ score: 20, multiplier: 3, totalValue: 60 }])
   })
 
   it('answers sync with the current state', async () => {
@@ -418,5 +418,65 @@ describe('online store · guest', () => {
     expect(room.left).toBe(true)
     expect(online.role).toBeNull()
     expect(online.mirrorGame).toBeNull()
+  })
+})
+
+describe('online store · review fixes', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    for (const t of Object.values(tables)) t.clear()
+    rooms.length = 0
+    vi.clearAllMocks()
+  })
+
+  it('lobby state does not carry a previous local game', async () => {
+    const gameStore = useGameStore()
+    await gameStore.createGame('501', [anna], { doubleIn: false, doubleOut: true, sets: 1, legs: 1 })
+    const online = useOnlineStore()
+    await online.createRoom(anna)
+    const room = rooms[0]!
+    expect(lastState(room).phase).toBe('lobby')
+    expect(lastState(room).game).toBeNull()
+  })
+
+  it('rebuilds a dart intent from score and multiplier and drops invalid ones', async () => {
+    const online = useOnlineStore()
+    await online.createRoom(anna)
+    const room = rooms[0]!
+    room.setPresence([{ playerId: 'anna', name: 'Anna', role: 'host' }, guestMeta])
+    await online.start()
+    const gameStore = useGameStore()
+    intent(room, { from: 'anna', type: 'dart', dart: { score: 20, multiplier: 3, totalValue: 500, segment: 'X' } })
+    intent(room, { from: 'anna', type: 'dart', dart: { score: 25, multiplier: 3, totalValue: 75, segment: 'T25' } })
+    intent(room, { from: 'anna', type: 'dart', dart: { score: 99, multiplier: 1, totalValue: 99, segment: '99' } })
+    room.emit('intent', { from: 'anna', type: 'nonsense' })
+    room.emit('intent', { type: 'dart', dart: d(5) })
+    room.emit('intent', null)
+    await flush()
+    expect(gameStore.pendingDarts).toEqual([{ score: 20, multiplier: 3, totalValue: 60, segment: 'T20' }])
+  })
+
+  it('deriveOutcome ignores an appended turn that does not belong to the expected thrower', async () => {
+    const gameStore = useGameStore()
+    const ben = player('ben', 'Ben')
+    const g0 = JSON.parse(JSON.stringify(await gameStore.createGame('301', [anna, ben], { doubleIn: false, doubleOut: true, sets: 1, legs: 1 })))
+    for (const dart of [d(20, 3), d(20, 3), d(20, 3)]) gameStore.addDart(dart)
+    await gameStore.submitTurn()
+    const g1 = JSON.parse(JSON.stringify(gameStore.currentGame))
+    gameStore.addDart(d(5))
+    await gameStore.submitTurn()
+    const g2 = JSON.parse(JSON.stringify(gameStore.currentGame))
+    // a "g1-like" state whose last turn was thrown by ben although anna was on throw in g0
+    const forged = { ...g1, turns: [g2.turns[1]] }
+    const online = useOnlineStore()
+    await online.join('ABCD23', ben)
+    const room = rooms[0]!
+    const st = (game: unknown) => ({ phase: 'active', config: { mode: '301', settings: g0.settings, bots: [] }, game, pendingDarts: [] })
+    room.emit('state', st(g0))
+    room.emit('state', st(forged))
+    expect(online.lastMirrorOutcome).toBeNull()
+    room.emit('state', st(g0))
+    room.emit('state', st(g1))
+    expect(online.lastMirrorOutcome?.turn.totalScore).toBe(180)
   })
 })

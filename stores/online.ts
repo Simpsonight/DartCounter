@@ -6,6 +6,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, shallowRef, watch } from 'vue'
 import type { Dart, Game, TurnOutcome } from '~/core/game/types'
 import { applyTurn } from '~/core/game/reducer'
+import { isValidDartScore, calculateDartValue, getDartSegment } from '~/core/game/validation'
 import type { Player } from '~/types/player'
 import type { Intent, RoomConfig, RoomConfigPatch, RoomPhase, RoomState } from '~/types/online'
 import { DEFAULT_ROOM_CONFIG, MAX_ROOM_PLAYERS } from '~/types/online'
@@ -89,8 +90,8 @@ export const useOnlineStore = defineStore('online', () => {
   const currentState = (): RoomState => ({
     phase: phase.value,
     config: toPlain(config.value),
-    game: gameStore.currentGame ? toPlain(gameStore.currentGame) : null,
-    pendingDarts: toPlain(gameStore.pendingDarts),
+    game: phase.value !== 'lobby' && gameStore.currentGame ? toPlain(gameStore.currentGame) : null,
+    pendingDarts: phase.value !== 'lobby' ? toPlain(gameStore.pendingDarts) : [],
   })
 
   const broadcastState = async (): Promise<void> => {
@@ -108,6 +109,27 @@ export const useOnlineStore = defineStore('online', () => {
       },
       { deep: true },
     )
+  }
+
+  /** Rebuild a dart from the wire: only score and multiplier are trusted. */
+  const sanitizeDart = (raw: unknown): Dart | null => {
+    if (!raw || typeof raw !== 'object') return null
+    const { score, multiplier } = raw as { score?: unknown; multiplier?: unknown }
+    if (typeof score !== 'number' || (multiplier !== 1 && multiplier !== 2 && multiplier !== 3)) return null
+    if (!isValidDartScore(score, multiplier)) return null
+    return { score, multiplier, totalValue: calculateDartValue(score, multiplier), segment: getDartSegment(score, multiplier) }
+  }
+
+  const parseIntent = (raw: unknown): Intent | null => {
+    if (!raw || typeof raw !== 'object') return null
+    const { from, type, dart } = raw as { from?: unknown; type?: unknown; dart?: unknown }
+    if (typeof from !== 'string') return null
+    if (type === 'submit' || type === 'undo') return { from, type }
+    if (type === 'dart') {
+      const clean = sanitizeDart(dart)
+      return clean ? { from, type, dart: clean } : null
+    }
+    return null
   }
 
   const handleIntent = async (intent: Intent): Promise<void> => {
@@ -138,7 +160,10 @@ export const useOnlineStore = defineStore('online', () => {
   }
 
   const attachHostHandlers = (ch: RoomChannel) => {
-    ch.on('intent', payload => void handleIntent(payload as Intent))
+    ch.on('intent', (payload) => {
+      const intent = parseIntent(payload)
+      if (intent) void handleIntent(intent)
+    })
     ch.on('sync', () => void broadcastState())
     ch.onConnected(() => void broadcastState())
   }
@@ -218,6 +243,7 @@ export const useOnlineStore = defineStore('online', () => {
   const deriveOutcome = (prev: Game | null, next: Game | null): TurnOutcome | null => {
     if (!prev || !next || prev.id !== next.id || next.turns.length !== prev.turns.length + 1) return null
     const turn = next.turns[next.turns.length - 1]!
+    if (turn.playerId !== prev.players[prev.currentPlayerIndex]?.playerId) return null
     try {
       return applyTurn(prev, turn.darts, { now: turn.timestamp, id: () => turn.id }).outcome
     } catch {

@@ -71,6 +71,7 @@ const create = async () => {
       mode: s.defaultGameMode,
       settings: { doubleIn: s.defaultDoubleIn, doubleOut: s.defaultDoubleOut, sets: s.defaultSets, legs: s.defaultLegs },
     })
+    if (online.status === 'error') toast.error('Keine Verbindung zu Supabase. URL und Key prüfen.', 'Online')
     await navigateTo(`/online/${code}`)
   } catch (error) {
     toast.error(error instanceof Error ? error.message : 'Raum konnte nicht erstellt werden', 'Fehler')

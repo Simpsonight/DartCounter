@@ -58,7 +58,7 @@ NUXT_PUBLIC_SUPABASE_URL=https://xxxx.supabase.co
 NUXT_PUBLIC_SUPABASE_KEY=eyJ...
 ```
 
-How it works: the host's phone plays the match with the normal local game engine and broadcasts the full game state over a channel named after the room code. Guests mirror that state and send their darts as intents; the host validates them (only the player on throw may enter). Finished matches are stored in every participant's local history. If the host's phone goes offline, guests wait until it is back; the host can reload the game page and continue.
+How it works: the host's phone plays the match with the normal local game engine and broadcasts the full game state over a channel named after the room code. Guests mirror that state and send their darts as intents; the host validates them (only the player on throw may enter). Finished matches are stored in every participant's local history. If the host's phone goes offline, guests wait until it is back; the host can reload the game page and continue (darts a guest had entered but not yet submitted at that moment are dropped, like a local reload). The channel is a public Realtime channel, so public channels must be allowed in the Supabase project (default).
 
 ## Testing
 
