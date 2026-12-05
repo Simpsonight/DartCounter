@@ -3,6 +3,7 @@
     <Analytics />
     <NuxtPage />
     <UiToastContainer />
+    <UiUpdatePrompt />
   </UiErrorBoundary>
 </template>
 
