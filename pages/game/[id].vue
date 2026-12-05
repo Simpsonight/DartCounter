@@ -24,12 +24,27 @@
       :pending-darts="pendingDarts"
       :can-delete="canUndo"
       :input-mode="inputMode"
-      :title="`${currentGame.mode} Game`"
+      :waiting-text="waitingText"
+      :title="isOnline ? `${currentGame.mode} Online` : `${currentGame.mode} Game`"
       @dart="handleDart"
       @submit="handleSubmit"
       @delete="handleDeleteLast"
       @exit="showExitConfirm = true"
-    />
+    >
+      <template v-if="isOnline" #banner>
+        <div class="flex items-center justify-between text-xs px-1" :class="onlineConnected ? 'text-slate-400' : 'text-amber-400'">
+          <span class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full" :class="onlineConnected ? 'bg-green-400' : 'bg-amber-400 animate-pulse'" />
+            {{ onlineConnected ? `Raum ${currentGame.online?.code} · ${online.presence.length} online` : 'Verbindung unterbrochen...' }}
+          </span>
+        </div>
+      </template>
+      <template v-if="remoteHuman" #waiting-actions>
+        <UiButton class="mt-4" variant="ghost" size="sm" @click="enterForRemote = true">
+          Für {{ currentPlayer?.playerName }} eintragen
+        </UiButton>
+      </template>
+    </GameScreen>
 
     <!-- Game Completed -->
     <GameCompletedScreen
@@ -50,7 +65,7 @@
     >
       <div class="space-y-4">
         <p class="text-slate-300">
-          Are you sure you want to exit this game? Your progress will be lost.
+          {{ isOnline ? 'Die Runde wird für alle Mitspieler beendet.' : 'Are you sure you want to exit this game? Your progress will be lost.' }}
         </p>
 
         <div class="flex gap-3 pt-2">
@@ -77,7 +92,7 @@
 <script setup lang="ts">
 import type { NavigationGuardNext, RouteLocationNormalized } from 'vue-router'
 import type { Dart, TurnOutcome } from '~/core/game/types'
-import { setsWonByOthers } from '~/core/game/display'
+import type { Player } from '~/types/player'
 import type { GameInputMode } from '~/components/game/GameScreen.vue'
 
 const route = useRoute()
@@ -96,7 +111,9 @@ const {
 } = storeToRefs(gameStore)
 const { executeBotTurn, isExecuting: isBotExecuting, cancel: cancelBot } = useBotPlayer()
 const toast = useToast()
-const sound = useSound()
+const { announce } = useOutcomeAnnouncer()
+const online = useOnlineStore()
+const playersStore = usePlayersStore()
 
 useHead({
   title: () => currentGame.value ? `${currentGame.value.mode} Game` : 'Game',
@@ -104,10 +121,55 @@ useHead({
 
 const showExitConfirm = ref(false)
 
-/** Who gets the bottom area: a throwing bot, a bot about to start, or the numpad. */
+// Online (this device is the host)
+const isOnline = computed(() => !!currentGame.value?.online)
+const onlineConnected = computed(() => online.status === 'connected')
+/** A remote human is on throw: they enter their darts on their own device. */
+const remoteHuman = computed(
+  () => isOnline.value && !!currentPlayer.value && !currentPlayer.value.isBot
+    && currentPlayer.value.playerId !== currentGame.value?.online?.hostPlayerId,
+)
+/** Host opted in to enter the darts for the remote player (e.g. their phone died). */
+const enterForRemote = ref(false)
+watch(() => currentGame.value?.currentPlayerIndex, () => {
+  enterForRemote.value = false
+})
+
+/** Who gets the bottom area: a throwing bot, a bot about to start, a remote player, or the numpad. */
 const inputMode = computed<GameInputMode>(() => {
-  if (!isCurrentPlayerBot.value) return 'numpad'
-  return isBotExecuting.value ? 'bot' : 'waiting'
+  if (isCurrentPlayerBot.value) return isBotExecuting.value ? 'bot' : 'waiting'
+  if (remoteHuman.value && !enterForRemote.value) return 'waiting'
+  return 'numpad'
+})
+const waitingText = computed(() =>
+  remoteHuman.value && currentPlayer.value ? `${currentPlayer.value.playerName} wirft...` : undefined,
+)
+
+/** Rejoin the room after a reload of the host's game page. */
+const ensureHosting = async () => {
+  const game = currentGame.value
+  if (!game?.online) return
+  if (online.role === 'host' && online.code === game.online.code) return
+  const seat = game.players.find(p => p.playerId === game.online?.hostPlayerId)
+  const stored = await playersStore.getPlayer(game.online.hostPlayerId).catch(() => undefined)
+  const me: Player = stored ?? {
+    id: game.online.hostPlayerId,
+    name: seat?.playerName ?? 'Host',
+    avatar: seat?.playerAvatar,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    stats: { gamesPlayed: 0, gamesWon: 0, totalDarts: 0, totalScore: 0, averageScore: 0, highestCheckout: 0, checkoutPercentage: 0 },
+  }
+  try {
+    await online.rehost(game.online.code, me)
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : 'Raum konnte nicht geöffnet werden', 'Online')
+  }
+}
+
+// Turns submitted by guests are played by the online store; announce them here.
+watch(() => online.lastRemoteOutcome, (outcome) => {
+  if (outcome && currentGame.value) announce(outcome, currentGame.value)
 })
 
 // Turn handling
@@ -133,51 +195,7 @@ const handleDeleteLast = async () => {
 }
 
 const announceOutcome = (outcome: TurnOutcome) => {
-  const game = currentGame.value
-  if (!game) return
-  const pid = outcome.turn.playerId
-  const name = game.players.find(p => p.playerId === pid)?.playerName ?? 'Player'
-
-  if (outcome.isBust) {
-    sound.playBust()
-    toast.warning(`${name}'s turn was void. Score remains at ${outcome.turn.scoreBeforeTurn}.`, 'BUST!')
-    return
-  }
-
-  if (outcome.matchWon) {
-    sound.playWinMatch()
-    toast.success(`${name} wins the match ${game.setsWon[pid] ?? 0}-${setsWonByOthers(game.setsWon, pid)}!`, '🏆 MATCH WON!')
-    return
-  }
-
-  if (outcome.setWon) {
-    sound.playCheckout()
-    toast.success(
-      `${name} wins Set ${outcome.setNumber}! Score: ${outcome.setScore?.winner ?? 0}-${setsWonByOthers(game.setsWon, pid)}`,
-      '🎯 SET WON!',
-    )
-    return
-  }
-
-  if (outcome.legWon) {
-    sound.playCheckout()
-    if (game.settings.legs > 1) {
-      toast.success(`${name} wins Leg ${outcome.legNumber} with a checkout of ${outcome.turn.totalScore}!`, '✓ LEG WON!')
-    } else {
-      toast.success(`${name} wins with a checkout of ${outcome.turn.totalScore}!`, 'CHECKOUT!')
-    }
-    return
-  }
-
-  const total = outcome.turn.totalScore
-  if (total === 180) {
-    sound.play180()
-    toast.success(`${name} scores ONE HUNDRED AND EIGHTY!`, '🎯 180!')
-  } else if (total >= 140) {
-    sound.playHighScore()
-  } else if (total >= 100) {
-    sound.playConfirm()
-  }
+  if (currentGame.value) announce(outcome, currentGame.value)
 }
 
 // Bot turns
@@ -236,6 +254,7 @@ onMounted(async () => {
     notFoundTimer = setTimeout(() => navigateTo('/'), 2000)
     return
   }
+  await ensureHosting()
   scheduleBotTurn()
 })
 
@@ -244,11 +263,14 @@ onBeforeUnmount(() => {
   cancelBot()
   if (notFoundTimer) clearTimeout(notFoundTimer)
   window.removeEventListener('beforeunload', handleBeforeUnload)
+  // A finished online match: the room is no longer needed once the host leaves the page.
+  if (online.role === 'host' && !isGameActive.value) void online.closeRoom()
 })
 
 const handleAbandonGame = async () => {
   clearBotStartTimer()
   cancelBot()
+  if (online.role === 'host') await online.abandon()
   await gameStore.abandonGame()
   navigateTo('/')
 }
