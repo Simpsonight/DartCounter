@@ -178,18 +178,21 @@ describe('online store · host', () => {
     expect(lastState(room).game?.players[0].remainingScore).toBe(121)
   })
 
-  it('undo intent: thrower of the last turn may take it back, others may not', async () => {
+  it('undo intent: the thrower of the last turn gets it back with the last dart removed; others may not', async () => {
     const { room, gameStore } = await hostGame()
-    for (const dart of [d(20, 3), d(20, 3), d(20, 3)]) intent(room, { from: 'anna', type: 'dart', dart })
+    for (const dart of [d(20, 3), d(19, 3), d(5)]) intent(room, { from: 'anna', type: 'dart', dart })
     intent(room, { from: 'anna', type: 'submit' })
     await flush()
+    expect(gameStore.currentPlayer?.playerId).toBe('ben')
     intent(room, { from: 'ben', type: 'undo' })
     await flush()
     expect(gameStore.currentGame?.turns).toHaveLength(1)
     intent(room, { from: 'anna', type: 'undo' })
     await flush()
     expect(gameStore.currentGame?.turns).toHaveLength(0)
-    expect(gameStore.pendingDarts).toHaveLength(0)
+    expect(gameStore.currentPlayer?.playerId).toBe('anna')
+    expect(gameStore.pendingDarts).toMatchObject([{ score: 20, multiplier: 3 }, { score: 19, multiplier: 3 }])
+    expect(lastState(room).pendingDarts).toHaveLength(2)
   })
 
   it('undo intent with pending darts removes the last pending dart of the thrower', async () => {

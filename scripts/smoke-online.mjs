@@ -124,8 +124,14 @@ await step('1. Host creates a room', async () => {
   await shot(host, 'host-lobby')
 })
 
-await step('2. Guest joins via link, both lobbies show both players', async () => {
-  await guest.goto(`${BASE}/online/join/${code}`)
+await step('2. Guest types the code into the boxes, lands on the join page, both lobbies show both players', async () => {
+  await guest.goto(`${BASE}/online`)
+  await guest.getByText('Wer bist du?').waitFor({ state: 'visible', timeout: 10000 })
+  await guest.getByLabel('Zeichen 1 von 6').click()
+  await guest.keyboard.type(code.slice(0, 3), { delay: 50 })
+  await guest.keyboard.press('Backspace') // one correction
+  await guest.keyboard.type(code.slice(2), { delay: 50 })
+  await guest.waitForURL(`${BASE}/online/join/${code}`, { timeout: 10000 })
   await guest.getByText('Wer bist du?').waitFor({ state: 'visible', timeout: 10000 })
   await createPlayer(guest, GUEST)
   await guest.getByRole('button', { name: 'Beitreten', exact: true }).click()
@@ -151,6 +157,17 @@ await step('4. Host throws 180, guest sees it live', async () => {
   await guest.locator('.numpad-btn').first().waitFor({ state: 'visible', timeout: 8000 })
 })
 
+await step('4b. Host corrects the last dart of his turn while the guest is on throw', async () => {
+  await host.getByRole('button', { name: 'Letzten Dart korrigieren' }).click()
+  await host.locator('.numpad-btn').first().waitFor({ state: 'visible', timeout: 8000 })
+  await waitForScore(host, HOST, 181) // two darts pending again
+  await waitForScore(guest, HOST, 181)
+  await guest.getByText(`${HOST} wirft...`).waitFor({ state: 'visible', timeout: 8000 })
+  await dart(host, 20, 3) // third dart again → auto-submit
+  await waitForScore(guest, HOST, 121)
+  await guest.locator('.numpad-btn').first().waitFor({ state: 'visible', timeout: 8000 })
+})
+
 await step('5. Guest enters a dart, deletes it, then throws 15; host card updates', async () => {
   await dart(guest, 20, 3)
   await waitForScore(host, GUEST, 241) // provisional on the host card
@@ -160,6 +177,19 @@ await step('5. Guest enters a dart, deletes it, then throws 15; host card update
   await waitForScore(host, GUEST, 286)
   await waitForScore(guest, GUEST, 286)
   await shot(host, 'host-after-guest-turn')
+})
+
+await step('5b. Guest corrects the last dart of his turn while the host is on throw', async () => {
+  await guest.getByText(`${HOST} wirft...`).waitFor({ state: 'visible', timeout: 8000 })
+  await guest.getByRole('button', { name: 'Letzten Dart korrigieren' }).click()
+  await guest.locator('.numpad-btn').first().waitFor({ state: 'visible', timeout: 8000 })
+  await waitForScore(host, GUEST, 291) // two darts pending again (301 - 10)
+  await waitForScore(guest, GUEST, 291)
+  await dart(guest, 5, 1) // third dart again → auto-submit
+  await waitForScore(host, GUEST, 286)
+  await waitForScore(guest, GUEST, 286)
+  await host.locator('.numpad-btn').first().waitFor({ state: 'visible', timeout: 8000 })
+  await shot(guest, 'guest-after-correction')
 })
 
 await step('6. Host throws to 40; guest reloads and rejoins with the same state', async () => {

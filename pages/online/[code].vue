@@ -193,7 +193,7 @@
       </template>
       <template #waiting-actions>
         <UiButton v-if="canUndoLastTurn" class="mt-4" variant="ghost" size="sm" @click="online.sendUndo()">
-          Meinen letzten Zug zurücknehmen
+          Letzten Dart korrigieren
         </UiButton>
       </template>
     </GameScreen>

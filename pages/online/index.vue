@@ -25,17 +25,7 @@
 
         <div class="card space-y-3">
           <h2 class="text-lg font-semibold text-white">Runde beitreten</h2>
-          <input
-            v-model="codeInput"
-            type="text"
-            autocapitalize="characters"
-            autocomplete="off"
-            spellcheck="false"
-            maxlength="8"
-            placeholder="Code, z. B. K7MX3Q"
-            class="w-full px-4 py-3 rounded-lg bg-slate-800 border border-slate-700 text-white text-center text-2xl tracking-[0.3em] font-mono uppercase focus:outline-none focus:border-primary-500"
-            @keyup.enter="joinByCode"
-          />
+          <OnlineCodeInput v-model="codeInput" @submit="joinByCode" />
           <UiButton variant="secondary" full-width :disabled="!codeValid" @click="joinByCode">
             Beitreten
           </UiButton>

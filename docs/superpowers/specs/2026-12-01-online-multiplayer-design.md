@@ -30,7 +30,7 @@ Nuxt 3.21 / Pinia 2, Vercel statisch, Supabase Free (256 KB pro Nachricht, 100 N
 
 **Nachrichten.**
 - `state` (Host → alle, nach jeder Änderung und auf `sync`): `{ phase: 'lobby' | 'active' | 'completed' | 'abandoned', config: { mode, settings, bots: BotDifficulty[] }, game: Game | null, pendingDarts: Dart[] }`.
-- `intent` (Gast → Host): `{ from: playerId, type: 'dart', dart } | { from, type: 'submit' } | { from, type: 'undo' }`. Host wendet `dart`/`submit` nur an, wenn `from` der aktuelle Werfer ist. `undo`: gibt es Pending Darts und `from` ist der Werfer → letzten Pending Dart entfernen; sonst, wenn `from` den letzten Zug geworfen hat → ganzen Zug zurücknehmen.
+- `intent` (Gast → Host): `{ from: playerId, type: 'dart', dart } | { from, type: 'submit' } | { from, type: 'undo' }`. Host wendet `dart`/`submit` nur an, wenn `from` der aktuelle Werfer ist. `undo`: gibt es Pending Darts und `from` ist der Werfer → letzten Pending Dart entfernen; sonst, wenn `from` den letzten Zug geworfen hat → wie der lokale Delete-Button (`undoLastDart`): Zug zurücknehmen, die ersten Darts bleiben als Pending stehen, nur der letzte wird neu eingegeben. Host und Gast haben dafür im Wartezustand den Button „Letzten Dart korrigieren“.
 - `sync` (Gast → Host) nach jedem `SUBSCRIBED`.
 
 **Lobby.** Host konfiguriert Modus, Double In/Out, Sets, Legs, Bots (0–3) und startet ab 2 Spielern (Menschen aus der Presence, Host zuerst, plus Bots) über `gameStore.createGame(..., { code, hostPlayerId })`. `Game.online` ist ein optionales, vom Core unangetastetes Feld, damit der Host nach einem Reload den Raum wiederfindet.
