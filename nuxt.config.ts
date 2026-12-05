@@ -53,7 +53,8 @@ export default defineNuxtConfig({
   },
 
   pwa: {
-    registerType: 'autoUpdate',
+    // 'prompt': a new service worker waits until the user confirms (UiUpdatePrompt), instead of swapping silently
+    registerType: 'prompt',
     manifest: {
       name: 'Dart Counter - Professional Scoring',
       short_name: 'Dart Counter',
