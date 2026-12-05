@@ -77,6 +77,12 @@ const step = async (name, fn) => {
 }
 const assert = (cond, msg) => { if (!cond) throw new Error(msg) }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
+/** Wait until Vue has mounted (SSR markup is clickable before hydration, clicks would be lost). */
+const hydrated = page => page.waitForFunction(() => !!document.querySelector('#__nuxt')?.__vue_app__, null, { timeout: 15000 })
+const open = async (page, url) => {
+  await page.goto(url)
+  await hydrated(page)
+}
 
 // ---- UI helpers (same markup as the local smoke test) ------------------------
 const numpadBtn = (page, label) => page.getByRole('button', { name: label, exact: true })
@@ -114,7 +120,7 @@ let code = ''
 
 // ---- scenarios -------------------------------------------------------------
 await step('1. Host creates a room', async () => {
-  await host.goto(`${BASE}/online`)
+  await open(host, `${BASE}/online`)
   await host.getByText('Wer bist du?').waitFor({ state: 'visible', timeout: 10000 })
   await createPlayer(host, HOST)
   await host.getByRole('button', { name: 'Raum erstellen' }).click()
@@ -125,7 +131,7 @@ await step('1. Host creates a room', async () => {
 })
 
 await step('2. Guest types the code into the boxes, lands on the join page, both lobbies show both players', async () => {
-  await guest.goto(`${BASE}/online`)
+  await open(guest, `${BASE}/online`)
   await guest.getByText('Wer bist du?').waitFor({ state: 'visible', timeout: 10000 })
   await guest.getByLabel('Zeichen 1 von 6').click()
   await guest.keyboard.type(code.slice(0, 3), { delay: 50 })
@@ -196,6 +202,7 @@ await step('6. Host throws to 40; guest reloads and rejoins with the same state'
   await turn(host, [[20, 3], [13, 1], [4, 2]]) // 121 → 40
   await waitForScore(guest, HOST, 40)
   await guest.reload()
+  await hydrated(guest)
   await guest.waitForURL(`${BASE}/online/join/${code}`, { timeout: 15000 })
   await guest.getByRole('button', { name: 'Beitreten', exact: true }).click()
   await guest.waitForURL(`${BASE}/online/${code}`, { timeout: 15000 })
@@ -216,9 +223,9 @@ await step('7. Guest throws, host checks out, both see MATCH WON and the result 
 })
 
 await step('8. Both histories contain the match', async () => {
-  await host.goto(`${BASE}/history`)
+  await open(host, `${BASE}/history`)
   await host.getByText(GUEST, { exact: false }).first().waitFor({ state: 'visible', timeout: 10000 })
-  await guest.goto(`${BASE}/history`)
+  await open(guest, `${BASE}/history`)
   await guest.getByText(HOST, { exact: false }).first().waitFor({ state: 'visible', timeout: 10000 })
   await shot(guest, 'guest-history')
 })
