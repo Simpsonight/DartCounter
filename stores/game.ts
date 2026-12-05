@@ -1,18 +1,17 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { Game, GameMode, GameSettings, Dart, Turn, TurnOutcome } from '~/core/game/types'
+import type { Game, GameMode, GameSettings, Dart, Turn, TurnOutcome, OnlineInfo } from '~/core/game/types'
 import {
   createGame as buildGame,
   applyTurn,
   undoLastTurn as reduceUndoTurn,
   undoLastDart as reduceUndoDart,
   replay,
-  legsWonFromTurns,
 } from '~/core/game/reducer'
 import type { Player } from '~/types/player'
-import type { Match, MatchPlayer } from '~/types/match'
 import { isBotPlayerId, getBotDifficultyFromId } from '~/types/bot'
 import { useIndexedDB } from '~/composables/useIndexedDB'
+import { buildMatch } from '~/utils/match'
 import { isTurnComplete, lastTurnsInLeg } from '~/core/game/display'
 import { toEpochMs } from '~/utils/time'
 import { DARTS_PER_TURN } from '~/utils/constants'
@@ -36,55 +35,6 @@ const normalizeGame = (raw: Game): Game => {
     },
     players: game.players.map(p => ({ ...p, pointsScored: p.pointsScored ?? 0 })),
     turns: game.turns.map((t, i) => ({ ...t, timestamp: toEpochMs(raw.turns[i]?.timestamp) })),
-  }
-}
-
-const buildMatch = (game: Game): Match => {
-  if (game.completedAt === undefined || !game.winnerId) {
-    throw new Error('Game is not completed')
-  }
-
-  const highestTurnScores = new Map<string, number>()
-  for (const turn of game.turns) {
-    highestTurnScores.set(turn.playerId, Math.max(highestTurnScores.get(turn.playerId) ?? 0, turn.totalScore))
-  }
-
-  const players: MatchPlayer[] = game.players.map(player => ({
-    playerId: player.playerId,
-    playerName: player.playerName,
-    playerAvatar: player.playerAvatar,
-    finalScore: player.remainingScore,
-    turnCount: player.turnCount,
-    dartCount: player.dartCount,
-    averageScore: player.averageScore,
-    highestTurnScore: highestTurnScores.get(player.playerId) ?? 0,
-    checkoutAttempts: player.checkoutAttempts,
-    successfulCheckouts: player.successfulCheckouts,
-  }))
-
-  const winnerSetsWon = game.setsWon[game.winnerId] ?? 0
-  const opponentSetsWon = Math.max(
-    0,
-    ...Object.entries(game.setsWon)
-      .filter(([id]) => id !== game.winnerId)
-      .map(([, count]) => count),
-  )
-
-  return {
-    id: game.id,
-    gameMode: game.mode,
-    players,
-    winnerId: game.winnerId,
-    turns: game.turns,
-    duration: game.completedAt - game.startedAt,
-    startedAt: game.startedAt,
-    completedAt: game.completedAt,
-    syncedToSupabase: false,
-    totalSets: game.settings.sets,
-    totalLegs: game.settings.legs,
-    finalSetScore: `${winnerSetsWon}-${opponentSetsWon}`,
-    setsWon: game.setsWon,
-    legsWon: legsWonFromTurns(game.turns),
   }
 }
 
@@ -125,7 +75,7 @@ export const useGameStore = defineStore('game', () => {
   )
 
   // Actions
-  const createGame = async (mode: GameMode, players: Player[], settings: GameSettings): Promise<Game> => {
+  const createGame = async (mode: GameMode, players: Player[], settings: GameSettings, online?: OnlineInfo): Promise<Game> => {
     loading.value = true
     error.value = null
     try {
@@ -144,6 +94,7 @@ export const useGameStore = defineStore('game', () => {
           }
         }),
         startedAt: Date.now(),
+        online: online ? toPlain(online) : undefined,
       })
       await persist(game)
       currentGame.value = game

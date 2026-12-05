@@ -5,6 +5,8 @@
  * Hit rates are calibrated to produce realistic 3-dart averages.
  */
 
+import type { Player } from './player';
+
 export type BotDifficulty = 'easy' | 'medium' | 'pro';
 
 /**
@@ -118,3 +120,23 @@ export const getBotDifficultyFromId = (
   }
   return null;
 };
+
+/** A fresh bot `Player` for a game (name from the config, parseable id). */
+export const createBotPlayer = (difficulty: BotDifficulty): Player => ({
+  id: generateBotId(difficulty),
+  name: BOT_CONFIGS[difficulty].name,
+  avatar: undefined,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+  isBot: true,
+  botDifficulty: difficulty,
+  stats: {
+    gamesPlayed: 0,
+    gamesWon: 0,
+    totalDarts: 0,
+    totalScore: 0,
+    averageScore: 0,
+    highestCheckout: 0,
+    checkoutPercentage: 0,
+  },
+});

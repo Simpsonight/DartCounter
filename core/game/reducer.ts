@@ -9,7 +9,7 @@
  * (players, legsWon, setsWon, turns) and never mutates its arguments; turn objects
  * themselves are shared, not copied.
  */
-import type { Dart, Game, GameContext, GameMode, GamePlayer, GameSettings, PlayerInit, Turn, TurnOutcome } from './types'
+import type { Dart, Game, GameContext, GameMode, GamePlayer, GameSettings, OnlineInfo, PlayerInit, Turn, TurnOutcome } from './types'
 import { isImpossibleCheckout, validateScoreEntry } from './validation'
 import { GAME_MODES, MAX_CHECKOUT } from '~/utils/constants'
 
@@ -20,6 +20,7 @@ export interface CreateGameInput {
   players: PlayerInit[]
   startedAt: number
   startingPlayerIndex?: number
+  online?: OnlineInfo
 }
 
 const winsNeeded = (bestOf: number): number => Math.ceil(bestOf / 2)
@@ -65,6 +66,7 @@ export function createGame(input: CreateGameInput): Game {
     currentLeg: 1,
     setsWon: zero(),
     legsWon: zero(),
+    online: input.online,
   }
 }
 
@@ -77,6 +79,7 @@ export function initialState(game: Game): Game {
     players: game.players,
     startedAt: game.startedAt,
     startingPlayerIndex: game.startingPlayerIndex ?? 0,
+    online: game.online,
   })
 }
 
