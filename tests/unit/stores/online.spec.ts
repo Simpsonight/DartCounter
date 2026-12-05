@@ -246,3 +246,138 @@ describe('online store · host', () => {
     expect(lastState(room).game?.id).toBe(gameStore.currentGame?.id)
   })
 })
+
+describe('online store · guest', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    for (const t of Object.values(tables)) t.clear()
+    rooms.length = 0
+    vi.clearAllMocks()
+  })
+
+  const ben = player('ben', 'Ben')
+
+  /** A finished 301 game between anna and ben, built with the real reducer. */
+  const buildGames = async () => {
+    const gameStore = useGameStore()
+    const game0 = await gameStore.createGame('301', [anna, ben], { doubleIn: false, doubleOut: true, sets: 1, legs: 1 }, { code: 'ABCD23', hostPlayerId: 'anna' })
+    const snapshots = [JSON.parse(JSON.stringify(game0))]
+    const play = async (darts: Dart[]) => {
+      for (const dart of darts) gameStore.addDart(dart)
+      await gameStore.submitTurn()
+      snapshots.push(JSON.parse(JSON.stringify(gameStore.currentGame)))
+    }
+    await play([d(20, 3), d(20, 3), d(20, 3)]) // anna 121
+    await play([d(5)]) // ben 296
+    await play([d(20, 3), d(13), d(4, 2)]) // anna 40
+    await play([d(5)]) // ben 291
+    await play([d(20, 2)]) // anna checkout
+    table('matches').clear()
+    table('activeGames').clear()
+    return snapshots
+  }
+
+  const state = (over: Partial<RoomState>): RoomState => ({
+    phase: 'active',
+    config: { mode: '301', settings: { doubleIn: false, doubleOut: true, sets: 1, legs: 1 }, bots: [] },
+    game: null,
+    pendingDarts: [],
+    ...over,
+  })
+
+  const guestJoined = async () => {
+    const online = useOnlineStore()
+    await online.join('ABCD23', ben)
+    const room = rooms[0]!
+    room.setPresence([{ playerId: 'anna', name: 'Anna', role: 'host' }, { playerId: 'ben', name: 'Ben', role: 'guest' }])
+    return { online, room }
+  }
+
+  it('join subscribes as guest and asks the host for a sync', async () => {
+    const { online, room } = await guestJoined()
+    expect(online.role).toBe('guest')
+    expect(online.code).toBe('ABCD23')
+    expect(room.joined).toEqual({ playerId: 'ben', name: 'Ben', role: 'guest' })
+    expect(room.sent).toEqual([{ event: 'sync', payload: { from: 'ben' } }])
+    expect(online.hostPresent).toBe(true)
+  })
+
+  it('mirrors state: phase, config, game and the host\'s pending darts', async () => {
+    const [g0] = await buildGames()
+    const { online, room } = await guestJoined()
+    room.emit('state', state({ phase: 'lobby', game: null }))
+    expect(online.phase).toBe('lobby')
+    expect(online.config.mode).toBe('301')
+    room.emit('state', state({ game: g0, pendingDarts: [d(20, 3)] }))
+    expect(online.mirrorGame?.id).toBe(g0.id)
+    expect(online.guestPending).toEqual([d(20, 3)])
+    expect(online.isMyTurn).toBe(false) // anna is on throw
+  })
+
+  it('sendDart appends locally for instant feedback and sends an intent; host state wins afterwards', async () => {
+    const [g0, g1] = await buildGames()
+    const { online, room } = await guestJoined()
+    room.emit('state', state({ game: g1 })) // ben on throw
+    expect(online.isMyTurn).toBe(true)
+    online.sendDart(d(5))
+    online.sendDart(d(5))
+    expect(online.guestPending).toEqual([d(5), d(5)])
+    expect(room.sent.filter(m => m.event === 'intent').map(m => m.payload)).toEqual([
+      { from: 'ben', type: 'dart', dart: d(5) },
+      { from: 'ben', type: 'dart', dart: d(5) },
+    ])
+    room.emit('state', state({ game: g1, pendingDarts: [d(5)] }))
+    expect(online.guestPending).toEqual([d(5)])
+    void g0
+  })
+
+  it('sendSubmit and sendUndo send intents; undo pops the local pending dart', async () => {
+    const [, g1] = await buildGames()
+    const { online, room } = await guestJoined()
+    room.emit('state', state({ game: g1 }))
+    online.sendDart(d(5))
+    online.sendUndo()
+    expect(online.guestPending).toEqual([])
+    online.sendSubmit()
+    const intents = room.sent.filter(m => m.event === 'intent').map(m => (m.payload as Intent).type)
+    expect(intents).toEqual(['dart', 'undo', 'submit'])
+  })
+
+  it('derives the outcome of exactly one newly appended turn', async () => {
+    const [g0, g1, g2] = await buildGames()
+    const { online, room } = await guestJoined()
+    room.emit('state', state({ game: g0 }))
+    expect(online.lastMirrorOutcome).toBeNull() // first state: no toast
+    room.emit('state', state({ game: g1 }))
+    expect(online.lastMirrorOutcome?.turn.totalScore).toBe(180)
+    room.emit('state', state({ game: g0 })) // undo: no outcome
+    expect(online.lastMirrorOutcome).toBeNull()
+    room.emit('state', state({ game: g2 })) // two turns at once (reconnect): no outcome
+    expect(online.lastMirrorOutcome).toBeNull()
+  })
+
+  it('stores the finished match locally exactly once', async () => {
+    const snapshots = await buildGames()
+    const finished = snapshots.at(-1)!
+    const { online, room } = await guestJoined()
+    room.emit('state', state({ phase: 'completed', game: finished }))
+    await flush()
+    room.emit('state', state({ phase: 'completed', game: finished }))
+    await flush()
+    expect(online.phase).toBe('completed')
+    expect(fakeDb.put.mock.calls.filter(([store]) => store === 'matches')).toHaveLength(1)
+    const match = table('matches').get(finished.id) as unknown as Match
+    expect(match.winnerId).toBe('anna')
+    expect(match.players.map(p => p.playerId)).toEqual(['anna', 'ben'])
+  })
+
+  it('abandoned state is mirrored and leave resets the store', async () => {
+    const { online, room } = await guestJoined()
+    room.emit('state', state({ phase: 'abandoned' }))
+    expect(online.phase).toBe('abandoned')
+    await online.leave()
+    expect(room.left).toBe(true)
+    expect(online.role).toBeNull()
+    expect(online.mirrorGame).toBeNull()
+  })
+})

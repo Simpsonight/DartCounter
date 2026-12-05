@@ -4,7 +4,8 @@
  */
 import { defineStore } from 'pinia'
 import { ref, computed, shallowRef, watch } from 'vue'
-import type { Game, TurnOutcome } from '~/core/game/types'
+import type { Dart, Game, TurnOutcome } from '~/core/game/types'
+import { applyTurn } from '~/core/game/reducer'
 import type { Player } from '~/types/player'
 import type { Intent, RoomConfig, RoomConfigPatch, RoomPhase, RoomState } from '~/types/online'
 import { DEFAULT_ROOM_CONFIG, MAX_ROOM_PLAYERS } from '~/types/online'
@@ -12,6 +13,8 @@ import { createBotPlayer } from '~/types/bot'
 import { createRoomChannel, type PresenceMeta, type RoomChannel } from '~/composables/useRoomChannel'
 import { useSupabase } from '~/composables/useSupabase'
 import { useGameStore } from '~/stores/game'
+import { useIndexedDB } from '~/composables/useIndexedDB'
+import { buildMatch } from '~/utils/match'
 import { generateRoomCode } from '~/utils/roomCode'
 
 const toPlain = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
@@ -193,6 +196,89 @@ export const useOnlineStore = defineStore('online', () => {
     return game
   }
 
+  // ---- guest ---------------------------------------------------------------
+  const { put } = useIndexedDB()
+  /** The host's game as last broadcast. */
+  const mirrorGame = ref<Game | null>(null)
+  /** Pending darts as last broadcast, plus the guest's own taps until the host echoes them. */
+  const guestPending = ref<Dart[]>([])
+  /** Outcome of the one turn that was appended by the latest `state` (null otherwise). */
+  const lastMirrorOutcome = ref<TurnOutcome | null>(null)
+  let savedMatchId: string | null = null
+
+  const mirrorCurrentPlayer = computed(() => {
+    const game = mirrorGame.value
+    return game ? game.players[game.currentPlayerIndex] ?? null : null
+  })
+  const isMyTurn = computed(
+    () => mirrorGame.value?.status === 'active' && !!me.value && mirrorCurrentPlayer.value?.playerId === me.value.playerId,
+  )
+
+  /** Outcome of the newly appended turn, if `next` is `prev` plus exactly one turn. */
+  const deriveOutcome = (prev: Game | null, next: Game | null): TurnOutcome | null => {
+    if (!prev || !next || prev.id !== next.id || next.turns.length !== prev.turns.length + 1) return null
+    const turn = next.turns[next.turns.length - 1]!
+    try {
+      return applyTurn(prev, turn.darts, { now: turn.timestamp, id: () => turn.id }).outcome
+    } catch {
+      return null
+    }
+  }
+
+  const applyState = (state: RoomState): void => {
+    const prev = mirrorGame.value
+    phase.value = state.phase
+    config.value = state.config
+    mirrorGame.value = state.game
+    guestPending.value = state.pendingDarts
+    lastMirrorOutcome.value = deriveOutcome(prev, state.game)
+
+    const game = state.game
+    if (state.phase === 'completed' && game?.status === 'completed' && savedMatchId !== game.id) {
+      savedMatchId = game.id
+      void put('matches', buildMatch(game)).catch((e: unknown) => console.error('Failed to save online match', e))
+    }
+  }
+
+  /** Join an existing room as guest. Check `hostPresent`/`status` afterwards. */
+  const join = async (roomCode: string, player: Player): Promise<void> => {
+    const ch = await openRoom(roomCode, metaFor(player, 'guest'))
+    phase.value = 'lobby'
+    mirrorGame.value = null
+    guestPending.value = []
+    lastMirrorOutcome.value = null
+    savedMatchId = null
+    ch.on('state', payload => applyState(payload as RoomState))
+    ch.onConnected(() => void ch.send('sync', { from: player.id }))
+    await ch.join(me.value!)
+  }
+
+  const sendIntent = (intent: Intent) => void room.value?.send('intent', intent)
+
+  const sendDart = (dart: Dart): void => {
+    if (!me.value) return
+    guestPending.value.push({ ...dart })
+    sendIntent({ from: me.value.playerId, type: 'dart', dart })
+  }
+
+  const sendSubmit = (): void => {
+    if (me.value) sendIntent({ from: me.value.playerId, type: 'submit' })
+  }
+
+  const sendUndo = (): void => {
+    if (!me.value) return
+    guestPending.value.pop()
+    sendIntent({ from: me.value.playerId, type: 'undo' })
+  }
+
+  /** Guest leaves the room (the match keeps running for the others). */
+  const leave = async (): Promise<void> => {
+    await closeRoom()
+    mirrorGame.value = null
+    guestPending.value = []
+    lastMirrorOutcome.value = null
+  }
+
   /** Host ends the match for everyone. The caller abandons the local game afterwards. */
   const abandon = async (): Promise<void> => {
     phase.value = 'abandoned'
@@ -222,5 +308,16 @@ export const useOnlineStore = defineStore('online', () => {
     start,
     abandon,
     closeRoom,
+    // guest state and actions
+    mirrorGame,
+    mirrorCurrentPlayer,
+    guestPending,
+    lastMirrorOutcome,
+    isMyTurn,
+    join,
+    sendDart,
+    sendSubmit,
+    sendUndo,
+    leave,
   }
 })
