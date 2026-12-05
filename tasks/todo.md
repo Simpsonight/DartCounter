@@ -10,8 +10,13 @@ Plan: `docs/superpowers/plans/2026-12-05-online-multiplayer-broadcast.md`
 - [x] Task 5: Online-Store Gast
 - [x] Task 6: Seiten (`/online`, Lobby, Gast-Spiel, Host-Erweiterungen)
 - [x] Task 7: `npm run smoke:online`
-- [ ] Task 8: Doku, Review, PR
+- [x] Task 8: Doku (README, CLAUDE.md), Review, PR
 
 ## Review
 
-(offen)
+Stand 2026-12-05, Branch `feat/online-broadcast`.
+
+- Gates: Lint, Typecheck, 246 Unit-Tests, Build, `npm run smoke` 9/9 (lokaler Pfad nach `GameScreen`-Extraktion unverändert, `/online` ohne Konfiguration zeigt den Hinweis).
+- `npm run smoke:online` ist geschrieben, aber noch nicht gegen ein echtes Supabase-Projekt gelaufen (keine `.env`). Offen bis Simon das Projekt anlegt.
+- Bewusst nicht gemacht: Host-Wechsel, Zuschauer-Einstieg per eigener Seite (ergibt sich über Join nach Start), Cleanup alter Räume (es gibt keine), serverseitige Validierung.
+- Abweichung vom ersten Phase-B-Entwurf (Event-Log + RLS + Anonymous Auth): auf Simons Wunsch durch Host-authoritativen Broadcast ersetzt, siehe Spec Abschnitt 3.
