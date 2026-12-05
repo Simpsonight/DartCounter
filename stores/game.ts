@@ -13,7 +13,7 @@ import type { Player } from '~/types/player'
 import type { Match, MatchPlayer } from '~/types/match'
 import { isBotPlayerId, getBotDifficultyFromId } from '~/types/bot'
 import { useIndexedDB } from '~/composables/useIndexedDB'
-import { isTurnComplete } from '~/core/game/display'
+import { isTurnComplete, lastTurnsInLeg } from '~/core/game/display'
 import { toEpochMs } from '~/utils/time'
 import { DARTS_PER_TURN } from '~/utils/constants'
 
@@ -120,17 +120,9 @@ export const useGameStore = defineStore('game', () => {
   })
 
   /** Last turn of each player in the current leg (for the "last darts" display). */
-  const lastTurnsInCurrentLeg = computed(() => {
-    const game = currentGame.value
-    const map = new Map<string, Turn>()
-    if (!game) return map
-    for (const turn of game.turns) {
-      if (turn.setNumber === game.currentSet && turn.legNumber === game.currentLeg) {
-        map.set(turn.playerId, turn)
-      }
-    }
-    return map
-  })
+  const lastTurnsInCurrentLeg = computed(() =>
+    currentGame.value ? lastTurnsInLeg(currentGame.value) : new Map<string, Turn>(),
+  )
 
   // Actions
   const createGame = async (mode: GameMode, players: Player[], settings: GameSettings): Promise<Game> => {
