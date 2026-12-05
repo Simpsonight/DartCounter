@@ -24,6 +24,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.7.0',
+    date: '2026-12-05',
+    title: 'Online Rounds',
+    changes: [
+      { type: 'added', description: 'Online rounds: share a code or link, friends play from their own phones' },
+      { type: 'added', description: 'Update banner when a new app version is available' },
+      { type: 'changed', description: 'Pure game engine with replay-based undo; leg starter rotates, best-of wins at the right count' },
+      { type: 'fixed', description: 'Undo across leg and set boundaries, darts after a bust, bot stalls, averages and checkout statistics' },
+    ],
+  },
+  {
     version: '0.6.0',
     date: '2026-01-23',
     title: 'Testing & Stability',
