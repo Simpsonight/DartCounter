@@ -39,10 +39,15 @@
           </span>
         </div>
       </template>
-      <template v-if="remoteHuman" #waiting-actions>
-        <UiButton class="mt-4" variant="ghost" size="sm" @click="enterForRemote = true">
-          Für {{ currentPlayer?.playerName }} eintragen
-        </UiButton>
+      <template #waiting-actions>
+        <div class="mt-4 flex flex-wrap justify-center gap-2">
+          <UiButton v-if="canCorrectLastDart" variant="ghost" size="sm" @click="handleDeleteLast">
+            Letzten Dart korrigieren
+          </UiButton>
+          <UiButton v-if="remoteHuman" variant="ghost" size="sm" @click="enterForRemote = true">
+            Für {{ currentPlayer?.playerName }} eintragen
+          </UiButton>
+        </div>
       </template>
     </GameScreen>
 
@@ -141,6 +146,10 @@ const inputMode = computed<GameInputMode>(() => {
   if (remoteHuman.value && !enterForRemote.value) return 'waiting'
   return 'numpad'
 })
+/** After an auto-submit the next player is up; the last turn can still be taken back (last dart re-entered). */
+const canCorrectLastDart = computed(
+  () => canUndo.value && pendingDarts.value.length === 0 && (currentGame.value?.turns.length ?? 0) > 0,
+)
 const waitingText = computed(() =>
   remoteHuman.value && currentPlayer.value ? `${currentPlayer.value.playerName} wirft...` : undefined,
 )

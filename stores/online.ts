@@ -153,8 +153,10 @@ export const useOnlineStore = defineStore('online', () => {
           if (intent.from === current.playerId) gameStore.removeLastPendingDart()
           return
         }
+        // Like the local Delete button: take the last turn back and hand its darts
+        // (minus the last one) to the thrower as pending, so only one dart is re-entered.
         const last = game.turns[game.turns.length - 1]
-        if (last && intent.from === last.playerId) await gameStore.undoLastTurn()
+        if (last && intent.from === last.playerId) await gameStore.undoLastDart()
       }
     }
   }

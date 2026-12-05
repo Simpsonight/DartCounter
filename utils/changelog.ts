@@ -24,6 +24,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.8.0',
+    date: '2026-12-05',
+    title: 'Online Polish',
+    changes: [
+      { type: 'added', description: 'Room code entry with one box per character' },
+      { type: 'added', description: 'Correct the last dart after the automatic player switch, for host and guests' },
+    ],
+  },
+  {
     version: '0.7.0',
     date: '2026-12-05',
     title: 'Online Rounds',
