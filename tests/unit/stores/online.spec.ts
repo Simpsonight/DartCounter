@@ -314,8 +314,8 @@ describe('online store · guest', () => {
     expect(online.isMyTurn).toBe(false) // anna is on throw
   })
 
-  it('sendDart appends locally for instant feedback and sends an intent; host state wins afterwards', async () => {
-    const [g0, g1] = await buildGames()
+  it('sendDart appends locally for instant feedback and sends an intent', async () => {
+    const [, g1] = await buildGames()
     const { online, room } = await guestJoined()
     room.emit('state', state({ game: g1 })) // ben on throw
     expect(online.isMyTurn).toBe(true)
@@ -326,9 +326,48 @@ describe('online store · guest', () => {
       { from: 'ben', type: 'dart', dart: d(5) },
       { from: 'ben', type: 'dart', dart: d(5) },
     ])
-    room.emit('state', state({ game: g1, pendingDarts: [d(5)] }))
-    expect(online.guestPending).toEqual([d(5)])
-    void g0
+  })
+
+  it('a stale echo (prefix of the local pending darts) does not shrink them; the turn still completes', async () => {
+    const [, g1, g2] = await buildGames()
+    const { online, room } = await guestJoined()
+    room.emit('state', state({ game: g1 }))
+    online.sendDart(d(5))
+    online.sendDart(d(5))
+    online.sendDart(d(5))
+    room.emit('state', state({ game: g1, pendingDarts: [d(5)] })) // echo of the first tap arrives late
+    expect(online.guestPending).toEqual([d(5), d(5), d(5)])
+    room.emit('state', state({ game: g1, pendingDarts: [d(5), d(5), d(5)] }))
+    expect(online.guestPending).toEqual([d(5), d(5), d(5)])
+    room.emit('state', state({ game: g2, pendingDarts: [] })) // host played the turn
+    expect(online.guestPending).toEqual([])
+  })
+
+  it('a conflicting echo from the host wins over the local pending darts', async () => {
+    const [, g1] = await buildGames()
+    const { online, room } = await guestJoined()
+    room.emit('state', state({ game: g1 }))
+    online.sendDart(d(5))
+    online.sendDart(d(5))
+    room.emit('state', state({ game: g1, pendingDarts: [d(20, 3)] })) // host entered for me
+    expect(online.guestPending).toEqual([d(20, 3)])
+  })
+
+  it('an empty echo clears local darts once the tap window has passed (host cleared them)', async () => {
+    vi.useFakeTimers()
+    try {
+      const [, g1] = await buildGames()
+      const { online, room } = await guestJoined()
+      room.emit('state', state({ game: g1 }))
+      online.sendDart(d(5))
+      room.emit('state', state({ game: g1, pendingDarts: [] })) // stale: within the window, keep local
+      expect(online.guestPending).toEqual([d(5)])
+      vi.advanceTimersByTime(2000)
+      room.emit('state', state({ game: g1, pendingDarts: [] })) // real: host removed my dart
+      expect(online.guestPending).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('sendSubmit and sendUndo send intents; undo pops the local pending dart', async () => {

@@ -225,12 +225,36 @@ export const useOnlineStore = defineStore('online', () => {
     }
   }
 
+  const sameDart = (a: Dart, b: Dart) => a.score === b.score && a.multiplier === b.multiplier
+  const isStrictPrefix = (shorter: Dart[], longer: Dart[]) =>
+    shorter.length < longer.length && shorter.every((dart, i) => sameDart(dart, longer[i]!))
+
+  /** When the guest last tapped a dart; echoes older than this window no longer protect local taps. */
+  let lastTapAt = 0
+  const TAP_ECHO_WINDOW_MS = 1500
+
+  /**
+   * Echoes of my own taps can arrive after I already tapped again. Such an echo
+   * is a strict prefix of what I have locally and must not shrink it, otherwise a
+   * fast third dart never completes the turn. The protection only lasts a short
+   * window after my last tap, so a host that really cleared my darts wins soon.
+   */
+  const reconcilePending = (prev: Game | null, state: RoomState): Dart[] => {
+    const echo = state.pendingDarts
+    const local = guestPending.value
+    const game = state.game
+    const sameTurn = !!prev && !!game && prev.id === game.id && prev.turns.length === game.turns.length
+    const stillMe = !!game && !!me.value && game.players[game.currentPlayerIndex]?.playerId === me.value.playerId
+    const recentlyTapped = Date.now() - lastTapAt < TAP_ECHO_WINDOW_MS
+    return sameTurn && stillMe && recentlyTapped && isStrictPrefix(echo, local) ? local : echo
+  }
+
   const applyState = (state: RoomState): void => {
     const prev = mirrorGame.value
     phase.value = state.phase
     config.value = state.config
+    guestPending.value = reconcilePending(prev, state)
     mirrorGame.value = state.game
-    guestPending.value = state.pendingDarts
     lastMirrorOutcome.value = deriveOutcome(prev, state.game)
 
     const game = state.game
@@ -257,6 +281,7 @@ export const useOnlineStore = defineStore('online', () => {
 
   const sendDart = (dart: Dart): void => {
     if (!me.value) return
+    lastTapAt = Date.now()
     guestPending.value.push({ ...dart })
     sendIntent({ from: me.value.playerId, type: 'dart', dart })
   }
