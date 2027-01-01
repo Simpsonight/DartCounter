@@ -31,13 +31,52 @@
       @delete="handleDeleteLast"
       @exit="showExitConfirm = true"
     >
-      <template v-if="isOnline" #banner>
-        <div class="flex items-center justify-between text-xs px-1" :class="onlineConnected ? 'text-slate-400' : 'text-amber-400'">
+      <template #banner>
+        <div v-if="isOnline" class="flex items-center justify-between text-xs px-1" :class="onlineConnected ? 'text-slate-400' : 'text-amber-400'">
           <span class="flex items-center gap-2">
             <span class="w-2 h-2 rounded-full" :class="onlineConnected ? 'bg-green-400' : 'bg-amber-400 animate-pulse'" />
             {{ onlineConnected ? `Raum ${currentGame.online?.code} · ${online.presence.length} online` : 'Verbindung unterbrochen...' }}
           </span>
         </div>
+        <!-- Camera scoring (local games only). The video stays mounted and visible while the mode is on: frames are read from it. -->
+        <div v-else class="flex items-center justify-between gap-3 text-xs px-1">
+          <div v-if="cameraActive" class="flex items-center gap-2 min-w-0">
+            <video ref="cameraVideo" class="w-16 h-10 rounded object-cover bg-black flex-shrink-0" autoplay muted playsinline />
+            <span class="text-slate-400 truncate">Kamera-Scoring: Darts ziehen schickt den Zug ab</span>
+          </div>
+          <span v-else class="text-slate-500">Darts per Kamera eintragen (Beta)</span>
+          <button
+            type="button"
+            class="flex-shrink-0 px-3 py-1.5 rounded-lg border border-slate-700 text-slate-300 hover:border-slate-500 transition-colors"
+            data-testid="camera-toggle"
+            @click="cameraActive ? cameraScoring.disable() : cameraScoring.enable()"
+          >
+            {{ cameraActive ? 'Kamera aus' : '📷 Kamera' }}
+          </button>
+        </div>
+      </template>
+      <template #camera>
+        <CameraPanel
+          v-if="currentPlayer"
+          :darts="pendingDarts"
+          :meta="cameraMeta"
+          :status="cameraStatus"
+          :dialog="cameraDialog"
+          :remaining-score="currentPlayer.remainingScore"
+          :game-settings="currentGame.settings"
+          :has-started="currentPlayer.hasStarted"
+          :can-delete="canUndo"
+          :numpad-requested="numpadRequested"
+          @dart="handleDart"
+          @replace="cameraScoring.replace"
+          @alternative="cameraScoring.acceptAlternative"
+          @submit="handleSubmit"
+          @delete="handleDeleteLast"
+          @recalibrate="cameraScoring.recalibrate"
+          @fill-misses="cameraScoring.submitWithMisses"
+          @confirm="cameraScoring.confirmSubmit"
+          @dialog-close="cameraScoring.closeDialog"
+        />
       </template>
       <template #waiting-actions>
         <div class="mt-4 flex flex-wrap justify-center gap-2">
@@ -60,6 +99,15 @@
       @new-game="navigateTo('/game/new')"
       @view-history="navigateTo('/history')"
       @go-home="navigateTo('/')"
+    />
+
+    <!-- Camera calibration (full screen) -->
+    <CameraCalibrationView
+      v-if="calibrating"
+      :stream="cameraStream"
+      :initial="storedCalibration"
+      @confirm="cameraScoring.finishCalibration($event, cameraVideo)"
+      @cancel="cameraScoring.cancelCalibration"
     />
 
     <!-- Exit Confirmation Modal -->
@@ -126,6 +174,21 @@ useHead({
 
 const showExitConfirm = ref(false)
 
+// Camera scoring (local games): vision events drive the same store actions as the numpad
+const cameraScoring = useCameraScoring({ submit: () => handleSubmit() })
+const {
+  active: cameraActive,
+  calibrating,
+  meta: cameraMeta,
+  dialog: cameraDialog,
+  status: cameraStatus,
+  stream: cameraStream,
+  numpadRequested,
+  storedCalibration,
+} = cameraScoring
+const cameraVideo = ref<HTMLVideoElement | null>(null)
+watch([cameraStream, cameraVideo], ([stream, video]) => cameraScoring.attach(video, stream))
+
 // Online (this device is the host)
 const isOnline = computed(() => !!currentGame.value?.online)
 const onlineConnected = computed(() => online.status === 'connected')
@@ -144,6 +207,7 @@ watch(() => currentGame.value?.currentPlayerIndex, () => {
 const inputMode = computed<GameInputMode>(() => {
   if (isCurrentPlayerBot.value) return isBotExecuting.value ? 'bot' : 'waiting'
   if (remoteHuman.value && !enterForRemote.value) return 'waiting'
+  if (cameraActive.value && !isOnline.value) return 'camera'
   return 'numpad'
 })
 /** After an auto-submit the next player is up; the last turn can still be taken back (last dart re-entered). */

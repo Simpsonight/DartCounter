@@ -24,8 +24,13 @@ const results = []
 const consoleErrors = []
 let shotNo = 0
 
-const browser = await chromium.launch({ channel: 'chrome', headless: true })
-const context = await browser.newContext({ viewport: { width: 430, height: 932 } })
+// Fake camera (moving test pattern) for the camera-mode scenario
+const browser = await chromium.launch({
+  channel: 'chrome',
+  headless: true,
+  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+})
+const context = await browser.newContext({ viewport: { width: 430, height: 932 }, permissions: ['camera'] })
 const page = await context.newPage()
 page.on('console', msg => { if (msg.type() === 'error' && !msg.text().includes('_vercel/insights')) consoleErrors.push(msg.text()) })
 page.on('pageerror', err => consoleErrors.push(`pageerror: ${err.message}`))
@@ -250,6 +255,86 @@ await step('9. /online without Supabase config shows the hint, no errors', async
   await page.goto(`${BASE}/online/join/ABCD23`)
   await page.getByText('Online-Modus ist nicht konfiguriert').waitFor({ state: 'visible', timeout: 5000 })
   await shot('online-unconfigured')
+})
+
+await step('10. Camera mode: calibrate with the fake camera, numpad fallback without auto-submit, correct a dart, cancel recalibration, camera off mid-turn', async () => {
+  // A stored calibration in the green range (40° from the right, 0.8 m) is the starting position of the four points
+  await page.goto(BASE)
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('DartCounterDB')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const store = open.result.transaction('settings', 'readwrite').objectStore('settings')
+      const get = store.get('app-settings')
+      get.onsuccess = () => {
+        const value = {
+          ...(get.result?.value ?? {}),
+          cameraCalibration: [{ x: 0.519, y: 0.222 }, { x: 0.6355, y: 0.5498 }, { x: 0.4818, y: 0.7664 }, { x: 0.3967, y: 0.462 }],
+        }
+        const put = store.put({ key: 'app-settings', value })
+        put.onsuccess = () => resolve(true)
+        put.onerror = () => reject(put.error)
+      }
+    }
+  }))
+  const errorsBefore = consoleErrors.length
+  await newGame({ players: ['Anna', 'Ben'] })
+  await page.getByTestId('camera-toggle').click()
+  await page.getByTestId('calibration').waitFor({ state: 'visible', timeout: 5000 })
+  await page.getByTestId('calibration-quality').waitFor({ state: 'visible', timeout: 5000 })
+  const level = await page.getByTestId('calibration-quality').getAttribute('data-level')
+  await shot('camera-calibration')
+  assert(level === 'green', `stored calibration should be rated green, is ${level}`)
+  await page.getByRole('button', { name: 'Übernehmen' }).click()
+  await page.getByTestId('camera-panel').waitFor({ state: 'visible', timeout: 5000 })
+  await sleep(1500)
+  // The worker runs (a failed worker would switch the status to "Kamera aus")
+  const status = await page.getByTestId('camera-status').innerText()
+  assert(!status.includes('Kamera aus'), `vision worker not running: ${status}`)
+
+  // Numpad fallback: three darts stay pending until the button is pressed
+  await page.getByTestId('camera-numpad-toggle').click()
+  await dart(20, 3); await dart(20); await dart(5)
+  await sleep(700)
+  assert(await isActive('Anna'), 'no auto-submit in camera mode')
+  assert((await cardScore('Anna')) === 416, `provisional score should be 416, is ${await cardScore('Anna')}`)
+  await shot('camera-pending')
+  await page.getByTestId('camera-submit').click()
+  await sleep(500)
+  assert((await cardScore('Anna')) === 416 && await isActive('Ben'), 'turn submitted by the button, Ben on throw')
+
+  // Correct the second dart: select its chip, pick the right field
+  await dart(20); await dart(20); await dart(20)
+  await page.getByTestId('camera-chip-1').click()
+  await dart(20, 3)
+  const chip = await page.getByTestId('camera-chip-1').innerText()
+  assert(chip.includes('T20'), `chip should show T20, shows ${chip}`)
+  await page.getByTestId('camera-submit').click()
+  await sleep(500)
+  assert((await cardScore('Ben')) === 401, `Ben should be 401, is ${await cardScore('Ben')}`)
+
+  // "Kalibrieren" and then "Abbrechen" returns to the running camera mode
+  await page.getByRole('button', { name: 'Kalibrieren' }).click()
+  await page.getByTestId('calibration').waitFor({ state: 'visible', timeout: 3000 })
+  await page.getByRole('button', { name: 'Abbrechen' }).click()
+  await page.getByTestId('calibration').waitFor({ state: 'detached', timeout: 3000 })
+  await sleep(300)
+  assert(await page.getByTestId('camera-panel').isVisible(), 'camera mode still on after cancelling the recalibration')
+  assert(!(await page.getByTestId('camera-status').innerText()).includes('Kamera aus'), 'vision still running after cancelling')
+
+  // Camera off with a complete turn pending: the numpad offers a submit button
+  await dart(20, 3); await dart(20, 3); await dart(20, 3)
+  await page.getByTestId('camera-toggle').click()
+  await page.getByTestId('camera-panel').waitFor({ state: 'detached', timeout: 3000 })
+  assert(await isActive('Anna'), 'turn still pending after switching the camera off')
+  await page.getByTestId('score-submit').click()
+  await sleep(500)
+  assert((await cardScore('Anna')) === 236 && await isActive('Ben'), `Anna should be 236 and Ben on throw, Anna is ${await cardScore('Anna')}`)
+  // The normal numpad with auto-submit is back
+  await turn(T180)
+  assert((await cardScore('Ben')) === 221, `Ben should be 221, is ${await cardScore('Ben')}`)
+  assert(consoleErrors.length === errorsBefore, `console errors in camera mode: ${consoleErrors.slice(errorsBefore).join(' | ')}`)
+  await shot('camera-off')
 })
 
 await shot('final')

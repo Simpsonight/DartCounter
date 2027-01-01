@@ -97,6 +97,9 @@
           <p class="text-amber-400">{{ waitingText ?? 'Verbindung unterbrochen...' }}</p>
         </div>
 
+        <!-- Camera scoring: the page provides the panel -->
+        <slot v-else-if="inputMode === 'camera'" name="camera" />
+
         <!-- Human Player Score Entry -->
         <GameScoreEntry
           v-else-if="currentPlayer"
@@ -119,7 +122,7 @@ import type { ComponentPublicInstance } from 'vue'
 import type { Dart, Game } from '~/core/game/types'
 import { provisionalScore, lastTurnsInLeg } from '~/core/game/display'
 
-export type GameInputMode = 'numpad' | 'bot' | 'waiting' | 'locked'
+export type GameInputMode = 'numpad' | 'bot' | 'waiting' | 'locked' | 'camera'
 
 interface Props {
   game: Game

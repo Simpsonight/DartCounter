@@ -17,6 +17,12 @@ export interface AppSettings {
   hapticEnabled: boolean
   showCheckoutHints: boolean
 
+  // Camera scoring
+  /** Announce every dart the camera detects. */
+  speakDarts: boolean
+  /** Last calibration: the four taps as fractions of the camera image, so it survives a resolution change. */
+  cameraCalibration?: Array<{ x: number; y: number }>
+
   // Theme (for future use)
   theme: 'dark' | 'light' | 'system'
 
@@ -39,6 +45,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   soundEnabled: true,
   hapticEnabled: true,
   showCheckoutHints: true,
+
+  // Camera scoring
+  speakDarts: true,
 
   // Theme
   theme: 'dark'

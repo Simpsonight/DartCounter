@@ -194,6 +194,40 @@ describe('game store', () => {
     expect(store.pendingDarts).toEqual([])
   })
 
+  it('replacePendingDart corrects one dart of the turn in progress', async () => {
+    const store = useGameStore()
+    await store.createGame('501', [player('a', 'A')], std)
+    store.addDart(d(20, 3)); store.addDart(d(5)); store.addDart(d(1))
+    store.replacePendingDart(1, d(20))
+    expect(store.pendingDarts.map(x => x.totalValue)).toEqual([60, 20, 1])
+    const outcome = await store.submitTurn()
+    expect(outcome?.turn.totalScore).toBe(81)
+  })
+
+  it('replacePendingDart drops darts after a replacement that ends the turn', async () => {
+    const store = useGameStore()
+    await store.createGame('301', [player('a', 'A')], std)
+    await throwTurn(store, T20x3) // 121
+    await throwTurn(store, [d(20, 3), d(20), d(1)]) // 40
+    store.addDart(d(20)); store.addDart(d(5)); store.addDart(d(5))
+    store.replacePendingDart(0, d(20, 2)) // the first dart was the checkout
+    expect(store.pendingDarts).toHaveLength(1)
+    const outcome = await store.submitTurn()
+    expect(outcome?.matchWon).toBe(true)
+  })
+
+  it('fillWithMisses completes the turn with misses and stops at three darts', async () => {
+    const store = useGameStore()
+    await store.createGame('501', [player('a', 'A')], std)
+    store.addDart(d(20, 3))
+    store.fillWithMisses()
+    expect(store.pendingDarts.map(x => x.segment)).toEqual(['', 'Miss', 'Miss'])
+    store.fillWithMisses()
+    expect(store.pendingDarts).toHaveLength(3)
+    const outcome = await store.submitTurn()
+    expect(outcome?.turn.totalScore).toBe(60)
+  })
+
   it('abandonGame removes the active game', async () => {
     const store = useGameStore()
     await store.createGame('501', [player('a', 'A')], std)

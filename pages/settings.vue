@@ -178,6 +178,14 @@
               :model-value="settings.showCheckoutHints"
               @update:model-value="updateSetting('showCheckoutHints', $event)"
             />
+
+            <!-- Camera scoring announcements -->
+            <SettingsToggle
+              label="Dart-Ansage (Kamera)"
+              description="Im Kamera-Modus jedes erkannte Feld ansagen"
+              :model-value="settings.speakDarts"
+              @update:model-value="updateSetting('speakDarts', $event)"
+            />
           </div>
         </section>
 

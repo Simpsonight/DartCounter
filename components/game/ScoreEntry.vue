@@ -16,6 +16,11 @@
       <p class="text-sm text-amber-400">{{ warningMessage }}</p>
     </div>
 
+    <!-- A turn that arrived complete (e.g. camera mode switched off with three darts): no tap will submit it -->
+    <UiButton v-if="needsManualSubmit" variant="primary" size="sm" class="w-full" data-testid="score-submit" @click="emit('submit')">
+      Zug abschicken
+    </UiButton>
+
     <!-- Numpad with integrated controls -->
     <UiNumpad
       :current-multiplier="currentMultiplier"
@@ -60,12 +65,24 @@ const currentMultiplier = ref<1 | 2 | 3>(1)
 
 // Single auto-submit timer, cleared on delete and unmount
 let submitTimer: ReturnType<typeof setTimeout> | null = null
+const autoSubmitPending = ref(false)
 const clearSubmitTimer = () => {
   if (submitTimer) {
     clearTimeout(submitTimer)
     submitTimer = null
   }
+  autoSubmitPending.value = false
 }
+
+// After the submit (or a delete) the turn changes while no timer runs: the next complete turn counts anew
+watch(() => props.darts.length, () => {
+  if (!submitTimer) autoSubmitPending.value = false
+})
+
+const needsManualSubmit = computed(() =>
+  !autoSubmitPending.value
+  && props.darts.length > 0
+  && isTurnComplete(props.remainingScore, props.darts, props.gameSettings, props.hasStarted))
 onUnmounted(clearSubmitTimer)
 
 const handleMultiplierChange = (multiplier: 1 | 2 | 3) => {
@@ -88,6 +105,7 @@ const handleScoreSelect = (score: number) => {
 
   if (isTurnComplete(props.remainingScore, dartsAfter, props.gameSettings, props.hasStarted)) {
     clearSubmitTimer()
+    autoSubmitPending.value = true
     submitTimer = setTimeout(() => {
       submitTimer = null
       emit('submit')

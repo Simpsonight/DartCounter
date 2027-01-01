@@ -1,36 +1,28 @@
-# Phase B: Online-Runde über Broadcast
+# Kamera-Scoring (Phase 0 + 1)
 
-Spec: `docs/superpowers/specs/2026-12-01-online-multiplayer-design.md`
-Plan: `docs/superpowers/plans/2026-12-05-online-multiplayer-broadcast.md`
+Spec: `docs/superpowers/specs/2027-01-01-camera-scoring-design.md` · Branch `feat/camera-scoring`
 
-- [x] Task 1: `GameScreen` extrahieren, `lastTurnsInLeg`
-- [x] Task 2: `Game.online`, Raumcodes, `buildMatch`, `createBotPlayer`, `onlinePlayerId`
-- [x] Task 3: Supabase-Client, `useRoomChannel`
-- [x] Task 4: Online-Store Host
-- [x] Task 5: Online-Store Gast
-- [x] Task 6: Seiten (`/online`, Lobby, Gast-Spiel, Host-Erweiterungen)
-- [x] Task 7: `npm run smoke:online`
-- [x] Task 8: Doku (README, CLAUDE.md), Review, PR
+Entscheidungen von Simon (2027-01-01): Phase 0 + 1 in einem Branch, Kamera-Button für alle sichtbar
+(Aufnahme-Seite nur per URL `/vision-lab`), nur lokale Spiele (kein Online-Host).
 
-## Review
+- [x] `core/vision`: types, board, homography, image, detect, tracker, turn (Regeln §7.4)
+- [x] Unit-Tests auf synthetischen Bildern (`tests/unit/vision/`)
+- [x] Store: `replacePendingDart`, `fillWithMisses`; Settings: `speakDarts`, `cameraCalibration`
+- [x] `useCamera`, `useDartVision` + `workers/vision.worker.ts`, `useSpeech`, `useCameraScoring`
+- [x] `CalibrationView` (4 Punkte, Lupe, Gitter, Ampel), `CameraPanel` (Chips, Numpad-Fallback, Dialoge)
+- [x] `GameScreen` Modus `camera`, Umschalter in `pages/game/[id].vue`
+- [x] Aufnahme-Seite `/vision-lab` + `npm run vision:eval`
+- [x] Smoke-Test: Numpad-Fallback im Kamera-Modus (Chrome-Fake-Kamera)
+- [x] Doku (Spec ablegen, CLAUDE.md, Changelog), Gates: lint, typecheck, test, build, smoke
 
-Stand 2026-12-05, Branch `feat/online-broadcast`.
+## Review (2027-01-01)
 
-- Gates: Lint, Typecheck, 246 Unit-Tests, Build, `npm run smoke` 9/9 (lokaler Pfad nach `GameScreen`-Extraktion unverändert, `/online` ohne Konfiguration zeigt den Hinweis).
-- `npm run smoke:online` gegen Simons Supabase-Projekt: 8/8 grün, keine Konsolenfehler. Erster Lauf fand den Stale-Echo-Bug (siehe lessons), danach gefixt.
-- Bewusst nicht gemacht: Host-Wechsel, Zuschauer-Einstieg per eigener Seite (ergibt sich über Join nach Start), Cleanup alter Räume (es gibt keine), serverseitige Validierung.
-- Abweichung vom ersten Phase-B-Entwurf (Event-Log + RLS + Anonymous Auth): auf Simons Wunsch durch Host-authoritativen Broadcast ersetzt, siehe Spec Abschnitt 3.
+**Gebaut:** Phase 0 + 1 der Spec auf `feat/camera-scoring`, nichts committet. `core/vision` (rein), Worker, Kalibrier-Ansicht mit Ampel, `CameraPanel`, Regeln §7.4, Ansage, Korrektur, Aufnahme-Seite `/vision-lab`, `npm run vision:eval`, `npm run smoke:camera`. Version 0.9.0.
 
-### Final Review (frischer Reviewer, 2026-12-05)
+**Geprüft:** lint, typecheck, 330 Unit-Tests, build, `npm run smoke` (10/10, Schritt 10 = Kamera-Modus), `npm run smoke:camera` (zuletzt 3 von 3; davor ein Lauf von fünf an einer zu knappen Wartezeit im Skript gescheitert, die jetzt 15 s statt 5 s beträgt).
 
-Verdict: "Ready with small fixes". Umgesetzt im Fix-Pass (alle mit Test oder Smoke verifiziert):
-- Important 1: Stale-Echo verkürzt Gast-Pending (bereits durch smoke:online gefunden) → Präfix-Regel mit 1,5-s-Fenster.
-- Important 2: Verbindungsfehler unsichtbar → Lobby zeigt "Keine Verbindung", Toast nach createRoom/join bei `status === 'error'`.
-- Minor 3: Bot-Start wartete auf den Raum-Rejoin → `scheduleBotTurn()` vor `ensureHosting()`.
-- Minor 4: Intents vom Netz ungeprüft → `parseIntent`/`sanitizeDart` (Dart aus score/multiplier neu gebaut, Unbekanntes verworfen).
-- Minor 5: Lobby-`state` trug das letzte lokale Spiel mit → in der Lobby `game: null`.
-- Minor 6: `deriveOutcome` prüft jetzt, dass der angehängte Turn vom erwarteten Werfer stammt.
-- Minor 7: Zurück-Pfeil/Navigation aus der Lobby → `onBeforeRouteLeave` schließt den Raum (Host) bzw. verlässt ihn (Gast).
-- Minor 8: README-Satz zu Host-Reload (offene Gast-Darts gehen verloren) und öffentlichen Channels.
+**Unabhängiges Code-Review:** 10 Befunde, alle behoben (u. a. Dart während offenem Dialog, Rebase mit veralteter Belegung, Takeout bei eng steckenden Darts, „Abbrechen“ nach „Kalibrieren“, Kamera bleibt nach Verlassen an, Kamera aus bei vollständigem Zug). Für die Tracker-Befunde gibt es neue Tests, für zwei UI-Befunde neue Smoke-Schritte. Ohne eigenen Test: Dialog-Sperre, Kamera-Neustart-Fehler, stop() während der Berechtigungsabfrage, ID-/Speicherfehler der Aufnahme-Seite.
 
-Deferred minor: Lobby ist nach Gast-Reload einen Frame sichtbar, bevor zur Join-Seite umgeleitet wird (kosmetisch).
+**Nicht geprüft (hier nicht prüfbar):**
+- Genauigkeit am echten Board. Alle Vision-Tests laufen auf gerenderten Bildern; die Schwellenwerte sind Schätzwerte. Go/No-Go erst nach der Messung mit `/vision-lab` (mind. 300 Darts, zwei Lichtsituationen, zwei Positionen).
+- iPhone/iPad: Kamera in der installierten PWA, Wake Lock, Rückkehr aus dem Hintergrund, Sprachausgabe, Rechenzeit. Im Headless-Chrome brauchte der Warmlauf des Workers 17–26 s und eine Auswertung danach 85–900 ms.
