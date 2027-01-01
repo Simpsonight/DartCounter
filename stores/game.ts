@@ -15,6 +15,8 @@ import { buildMatch } from '~/utils/match'
 import { isTurnComplete, lastTurnsInLeg } from '~/core/game/display'
 import { toEpochMs } from '~/utils/time'
 import { DARTS_PER_TURN } from '~/utils/constants'
+import { replaceDart } from '~/core/vision/turn'
+import { MISS } from '~/core/vision/board'
 
 /** Strip Vue reactivity and guarantee a JSON-safe plain object. */
 const toPlain = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
@@ -140,6 +142,24 @@ export const useGameStore = defineStore('game', () => {
     pendingDarts.value.pop()
   }
 
+  /** Correct one dart of the turn in progress (camera mode). Darts after a bust/checkout it causes are dropped. */
+  const replacePendingDart = (index: number, dart: Dart): void => {
+    const game = currentGame.value
+    const player = currentPlayer.value
+    if (!game || !player || !isGameActive.value || isSubmitting.value) return
+    pendingDarts.value = replaceDart(
+      { remainingScore: player.remainingScore, hasStarted: player.hasStarted, settings: game.settings, pendingDarts: pendingDarts.value },
+      index,
+      dart,
+    )
+  }
+
+  /** Fill the turn in progress up to three darts with misses (darts the camera did not see). */
+  const fillWithMisses = (): void => {
+    // addDart refuses once the turn is complete
+    for (let i = pendingDarts.value.length; i < DARTS_PER_TURN; i++) addDart(MISS)
+  }
+
   const submitTurn = async (): Promise<TurnOutcome | null> => {
     const game = currentGame.value
     if (!game || !isGameActive.value || isSubmitting.value || pendingDarts.value.length === 0) return null
@@ -211,6 +231,8 @@ export const useGameStore = defineStore('game', () => {
     loadGame,
     addDart,
     removeLastPendingDart,
+    replacePendingDart,
+    fillWithMisses,
     submitTurn,
     undoLastTurn,
     undoLastDart,

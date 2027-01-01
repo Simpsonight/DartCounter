@@ -24,6 +24,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.9.0',
+    date: '2027-01-01',
+    title: 'Camera Scoring (Beta)',
+    changes: [
+      { type: 'added', description: 'Camera scoring in local games: a phone on a tripod next to the board detects the darts' },
+      { type: 'added', description: 'Calibration with four taps and a check whether the camera position is good enough' },
+      { type: 'added', description: 'Pulling the darts submits the turn; uncertain darts are marked and corrected with one tap' },
+      { type: 'added', description: 'Spoken announcement of every detected dart (can be switched off in the settings)' },
+    ],
+  },
+  {
     version: '0.8.0',
     date: '2026-12-05',
     title: 'Online Polish',
